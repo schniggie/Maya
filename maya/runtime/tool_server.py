@@ -13,6 +13,8 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from maya.frida_cli import frida_script_command
+
 try:
     frida = importlib.import_module("frida")
 except Exception:  # noqa: BLE001
@@ -91,11 +93,8 @@ class FridaSessionManager:
         try:
             # Security: Validate package name to prevent command injection
             safe_package = _validate_package_name(package_name)
-            host = os.environ.get("FRIDA_HOST")
-            if host:
-                cmd = ["frida", "-H", host, "-n", safe_package, "-l", str(script_path), "--no-pause", "-q"]
-            else:
-                cmd = ["frida", "-U", "-n", safe_package, "-l", str(script_path), "--no-pause", "-q"]
+            host = os.environ.get("FRIDA_HOST") or None
+            cmd = frida_script_command(safe_package, str(script_path), host=host)
             proc = subprocess.run(cmd, text=True, capture_output=True, timeout=90, check=False)
             return {
                 "status": "ok",

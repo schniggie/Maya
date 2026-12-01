@@ -765,6 +765,7 @@ def test_run_hands_the_validated_script_to_frida_run_script(monkeypatch: pytest.
     script = _good_android(intent)
     cli = CliDouble()
     monkeypatch.setattr("maya.tools.proc.subprocess.run", cli)
+    monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (16, 7, 19))
     result, _fake, _node = _generate(
         script,
         goal="log_arguments",
@@ -778,6 +779,8 @@ def test_run_hands_the_validated_script_to_frida_run_script(monkeypatch: pytest.
     assert cli.seen == result["source"]
     command, kwargs = cli.calls[0]
     assert command[0] == "frida"
+    assert "--no-pause" not in command
+    assert command[-1] == "-q"
     assert PACKAGE in command
     assert kwargs["timeout"] == 13
     assert result["run"]["stdout"] == "script-ok"

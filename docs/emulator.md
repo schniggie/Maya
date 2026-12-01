@@ -108,6 +108,8 @@ maya --emulator --package app.apk --smoke-script enumerate/class_methods --keep-
 
 Shipped enumerate scripts use Frida 16's `Java.perform` bridge. The `dynamic` extra pins Frida 16.7.19 so the client and `frida-server` match. Frida 17 removed that embedded bridge; stay on 16.x with these scripts.
 
+The injector attaches with `frida -U -n <package> -l <script> -q` (or `-H` when `FRIDA_HOST` is set). Frida 16.0.0 removed `--no-pause` and resumes a spawned process by default; passing the flag makes the CLI exit 2 before the script loads. Maya adds `--no-pause` only when `frida --version` is older than 16. An unreadable version omits the flag, which matches the pinned 16.7.19 client. The smoke launches the app and then attaches, so that default resume does not change the enumerate script.
+
 `MAYA_EMULATOR_SMOKE_TIMEOUT` (default 25 seconds) is how long the attach may run. Enumeration scripts keep the session open, so a timeout after the script printed output is a pass.
 
 ## Linux and KVM

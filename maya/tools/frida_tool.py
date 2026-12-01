@@ -4,6 +4,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from maya.frida_cli import frida_script_command
+
 from .frida_scripts import load_script
 from .proc import run_cli
 from .registry import register_tool
@@ -52,14 +54,11 @@ def frida_run_script(package_name: str, script: str, timeout: str = "90") -> dic
         script_path = Path(tmp.name)
 
     try:
-        cmd = [
-            "frida",
-            *_frida_target_args(package_name),
-            "-l",
+        cmd = frida_script_command(
+            package_name,
             str(script_path),
-            "--no-pause",
-            "-q",
-        ]
+            host=os.environ.get("FRIDA_HOST") or None,
+        )
         result = _run(cmd, timeout=timeout_s)
         result["script_path"] = str(script_path)
         return result

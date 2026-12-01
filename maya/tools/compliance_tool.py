@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from time import time
 
+from maya.frida_cli import frida_script_command
+
 from .proc import run_cli
 from .registry import register_tool
 
@@ -85,10 +87,7 @@ _CATEGORIES: dict[str, list[str]] = {
 
 def _frida_cmd(package_name: str, script_path: str) -> list[str]:
     """Build frida command with proper target args."""
-    frida_host = os.environ.get("FRIDA_HOST")
-    if frida_host:
-        return ["frida", "-H", frida_host, "-n", package_name, "-l", script_path, "--no-pause", "-q"]
-    return ["frida", "-U", "-n", package_name, "-l", script_path, "--no-pause", "-q"]
+    return frida_script_command(package_name, script_path, host=os.environ.get("FRIDA_HOST") or None)
 
 
 def _run_script(package_name: str, script_path: Path, timeout: int = 90) -> dict:

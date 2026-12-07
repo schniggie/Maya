@@ -56,6 +56,7 @@ class CliDouble:
 def cli(monkeypatch: pytest.MonkeyPatch) -> CliDouble:
     double = CliDouble()
     monkeypatch.setattr("maya.tools.proc.subprocess.run", double)
+    monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (16, 7, 19))
     monkeypatch.delenv("FRIDA_HOST", raising=False)
     monkeypatch.delenv("ADB_SERVER_SOCKET", raising=False)
     return double
@@ -138,7 +139,6 @@ def test_frida_run_script_writes_fixture_then_deletes_it(cli: CliDouble, monkeyp
         PACKAGE,
         "-l",
         result["script_path"],
-        "--no-pause",
         "-q",
     ]
     assert kwargs["timeout"] == 13
@@ -400,7 +400,6 @@ def test_compliance_runner_uses_host_and_reports_timeout(
         PACKAGE,
         "-l",
         str(script),
-        "--no-pause",
         "-q",
     ]
 

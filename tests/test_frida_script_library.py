@@ -42,6 +42,7 @@ class CliDouble:
 def cli(monkeypatch: pytest.MonkeyPatch) -> CliDouble:
     double = CliDouble()
     monkeypatch.setattr("maya.tools.proc.subprocess.run", double)
+    monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (16, 7, 19))
     monkeypatch.delenv("FRIDA_HOST", raising=False)
     return double
 
@@ -192,7 +193,7 @@ def test_named_script_injects_fixture_through_frida_run_script(
     command, kwargs = cli.calls[0]
     assert cli.seen == FIXTURE
     assert command[:4] == ["frida", "-H", "127.0.0.1:27042", "-n"]
-    assert command[4:] == [PACKAGE, "-l", result["script_path"], "--no-pause", "-q"]
+    assert command[4:] == [PACKAGE, "-l", result["script_path"], "-q"]
     assert kwargs["timeout"] == 13
     assert result["script"] == "enumerate/probe"
     assert result["category"] == "enumerate"

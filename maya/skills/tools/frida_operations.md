@@ -88,6 +88,6 @@ Prefer separate `frida_run_named_script` calls. Concatenate sources only when th
 
 ## Version Notes
 
-- Frida 16.x: stable Java.perform API, improved iOS support
-- Frida 15.x -> 16.x: some API changes in spawn behavior
+- Frida 16.x: stable Java.perform API, improved iOS support. Spawn resumes by default. `--no-pause` was removed in 16.0.0 and the CLI rejects it.
+- Frida 15.x: spawn stays paused unless `--no-pause` is set. Maya still passes that flag when `frida --version` is older than 16.
 - Always download frida-server matching your `frida --version` from https://github.com/frida/frida/releases

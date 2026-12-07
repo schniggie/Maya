@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from maya.tools.emulator import (
     install_apk,
     launch_package,
     teardown_emulator,
+    wait_for_package_process,
 )
 from maya.tools.frida_scripts import list_scripts, load_script
 from maya.tools.frida_server import installed_frida_version, provision_frida_server, resolve_frida_version
@@ -41,6 +43,10 @@ _FAILURE_MARKERS = (
     "connection refused",
     "unable to communicate",
 )
+# Frida prints "Failed to attach: …" on stdout when the CLI has no TTY.
+# Retry only those fast connection/process misses. A script error is not one of them.
+_RETRYABLE_MARKERS = _FAILURE_MARKERS + ("connection closed",)
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _error(message: str, **extra: Any) -> dict[str, Any]:
@@ -81,26 +87,79 @@ def resolve_package_name(package: str, target: str | None, *, reader: Callable[[
     return {"status": "ok", "package_name": name}
 
 
+def _plain(text: str) -> str:
+    return _ANSI.sub("", text).strip()
+
+
+def _stream_detail(stdout: str, stderr: str) -> str:
+    parts = [_plain(part) for part in (stdout, stderr)]
+    visible = [part for part in parts if part]
+    return "\n".join(visible)[-400:]
+
+
 def judge_injection(result: dict[str, Any]) -> dict[str, Any]:
-    """Decide whether a short Frida attach of an enumerate script counted as a smoke pass."""
+    """Decide whether a short Frida attach of an enumerate script counted as a smoke pass.
+
+    Frida 16 prints ``Failed to attach`` on stdout when stdout is not a TTY, and
+    leaves stderr empty. The detail keeps both streams so the failing line is visible.
+    """
     if result.get("missing_binary"):
         return _error(
             "frida CLI is not installed. Install the dynamic extra: pip install -e '.[dynamic]'",
             missing="frida",
+            step="attach",
         )
     stdout = result.get("stdout") or ""
     stderr = result.get("stderr") or ""
     combined = f"{stdout}\n{stderr}".lower()
+    detail = _stream_detail(stdout, stderr)
     if result.get("exit_code") == 0:
         return {"status": "ok"}
     if any(marker in combined for marker in _FAILURE_MARKERS):
-        return _error("frida could not attach to the target on the emulator", detail=stderr[-400:])
+        return _error("frida attach failed", detail=detail, step="attach")
     if result.get("timed_out") and (stdout.strip() or "spawned" in combined):
         return {"status": "ok", "note": "frida stayed attached until the smoke timeout"}
     if result.get("timed_out"):
-        return _error("enumerate script produced no output before the smoke timeout", detail=stderr[-400:])
-    detail = (result.get("error") or stderr or stdout or "frida smoke failed").strip()
-    return _error(detail[-400:], exit_code=result.get("exit_code"))
+        return _error(
+            "enumerate script produced no output before the smoke timeout",
+            detail=detail,
+            step="attach",
+        )
+    fallback = _plain(str(result.get("error") or "")) or detail or "frida attach failed"
+    return _error(fallback[-400:], exit_code=result.get("exit_code"), step="attach")
+
+
+def attach_with_retry(
+    package_name: str,
+    script: str,
+    *,
+    timeout: int,
+    device_id: str | None = None,
+    attempts: int = 4,
+    sleep: Callable[[float], None] | None = None,
+    run_script: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Attach by name, retrying a process or connection miss.
+
+    A successful attach blocks until ``timeout``. Only a fast failure is retried.
+    """
+    run = run_script or frida_run_named_script
+    pause = sleep or time.sleep
+    tries = max(1, attempts)
+    last: dict[str, Any] = {}
+    judged: dict[str, Any] = _error("frida attach failed", step="attach")
+    for attempt in range(tries):
+        last = run(package_name, script, timeout=str(timeout), device_id=device_id)
+        judged = judge_injection(last)
+        if judged.get("status") == "ok":
+            return {"injection": last, "judged": judged, "attempts": attempt + 1}
+        text = f"{last.get('stdout') or ''}\n{last.get('stderr') or ''}".lower()
+        retryable = any(marker in text for marker in _RETRYABLE_MARKERS)
+        if not retryable or attempt + 1 == tries:
+            judged["step"] = "attach"
+            return {"injection": last, "judged": judged, "attempts": attempt + 1}
+        pause(0.5)
+    return {"injection": last, "judged": judged, "attempts": tries}
 
 
 def probe_companion(serial: str, adb: Path, *, runner: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -296,8 +355,18 @@ def _smoke(
         launched["frida_version"] = chosen["version"]
         return launched
 
-    injection = frida_run_named_script(package_name, script, timeout=str(timeout))
-    judged = judge_injection(injection)
+    ready = wait_for_package_process(serial, sdk.adb, package_name)
+    if ready.get("status") != "ok":
+        ready.update(base)
+        ready["companion"] = companion
+        ready["frida_version"] = chosen["version"]
+        if launched.get("activity"):
+            ready["activity"] = launched["activity"]
+        return ready
+
+    attached = attach_with_retry(package_name, script, timeout=timeout, device_id=serial)
+    injection = attached["injection"]
+    judged = attached["judged"]
     result = {
         **base,
         "status": judged.get("status", "error"),
@@ -306,6 +375,7 @@ def _smoke(
         "catalog_count": catalog.get("count", 0),
         "script_bytes": loaded.get("bytes"),
         "companion": companion,
+        "process_pid": ready.get("pid"),
         "injection": {
             "exit_code": injection.get("exit_code"),
             "timed_out": bool(injection.get("timed_out")),
@@ -319,6 +389,7 @@ def _smoke(
     if judged.get("status") != "ok":
         result["error"] = judged.get("error")
         result["detail"] = judged.get("detail")
+        result["step"] = judged.get("step", "attach")
     elif judged.get("note"):
         result["note"] = judged["note"]
     return result

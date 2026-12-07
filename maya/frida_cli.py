@@ -25,6 +25,7 @@ from functools import lru_cache
 NO_PAUSE_REMOVED_IN = 16
 _VERSION_TIMEOUT_SECONDS = 8
 _VERSION_LINE = re.compile(r"(?:frida\s+)?(\d+)\.(\d+)(?:\.(\d+))?(?:[.-].*)?", re.IGNORECASE)
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
 
 
 def parse_frida_cli_version(text: str) -> tuple[int, int, int] | None:
@@ -74,10 +75,23 @@ def script_load_flags(version: tuple[int, int, int] | None) -> list[str]:
     return flags
 
 
-def frida_script_command(package_name: str, script_path: str, *, host: str | None = None) -> list[str]:
+def frida_script_command(
+    package_name: str,
+    script_path: str,
+    *,
+    host: str | None = None,
+    device_id: str | None = None,
+) -> list[str]:
     """Attach to ``package_name`` and load one script.
 
-    ``host`` selects ``-H`` (remote) over ``-U`` (USB). An empty host stays on USB.
+    ``host`` selects ``-H`` (remote). ``device_id`` selects ``-D`` (one adb serial,
+    including an emulator). Otherwise the command uses ``-U`` (USB). An empty host
+    stays on the device id or USB. A device id that is not a single token is ignored.
     """
-    target = ["-H", host, "-n", package_name] if host else ["-U", "-n", package_name]
+    if host:
+        target = ["-H", host, "-n", package_name]
+    elif device_id and _DEVICE_ID_RE.fullmatch(device_id):
+        target = ["-D", device_id, "-n", package_name]
+    else:
+        target = ["-U", "-n", package_name]
     return ["frida", *target, "-l", script_path, *script_load_flags(frida_cli_version())]

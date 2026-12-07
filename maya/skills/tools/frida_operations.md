@@ -31,7 +31,7 @@ Before ANY Frida tool call, verify the following:
    - Check: `device_shell(command="getenforce")`
    - If needed: `device_shell(command="su -c setenforce 0")`
 
-5. **No phone**: `maya --emulator --package app.apk` boots a headless google_apis AVD, pushes a matching frida-server, and injects one `enumerate/` script. `scripts/emulator_up.sh up` only boots the AVD. See `docs/emulator.md`.
+5. **No phone**: `maya --emulator --package app.apk` boots a headless google_apis AVD, pushes a frida-server whose ABI is `ro.product.cpu.abi` and whose version matches the client, starts it as root with `setsid` (so the API 34 shell does not reap it), waits until port 27042 is open, waits until the app process exists, and injects one `enumerate/` script with `frida -D <serial>`. `scripts/emulator_up.sh up` only boots the AVD. See `docs/emulator.md`.
 
 ## When to Use Which Frida Mode
 

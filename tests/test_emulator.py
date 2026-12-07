@@ -21,6 +21,7 @@ from maya.tools.emulator import (
     boot_emulator,
     build_config,
     default_abi,
+    device_abi,
     emulator_argv,
     emulator_down,
     emulator_up,
@@ -29,6 +30,7 @@ from maya.tools.emulator import (
     install_apk,
     launch_package,
     main,
+    package_process_pid,
     parse_adb_devices,
     parse_package_dump_launcher,
     parse_resolve_activity,
@@ -37,16 +39,20 @@ from maya.tools.emulator import (
     spawn_emulator,
     system_image_dir,
     wait_for_boot,
+    wait_for_package_process,
 )
 from maya.tools.frida_server import (
+    DETACHED_START,
     PINNED_FRIDA_VERSION,
     download_file,
     ensure_frida_binary,
     exact_version,
     extract_xz,
     frida_server_asset,
+    frida_server_listening,
     frida_server_running,
     provision_frida_server,
+    read_server_version,
     resolve_frida_version,
     root_available,
 )
@@ -746,24 +752,108 @@ def test_provision_missing_adb_and_missing_root(tmp_path: Path) -> None:
     assert "google_apis" in denied["error"]
 
 
+def _provision_runner(calls: list[list[str]], *, version: str = "16.7.19", pidof: str = "4321", tcp: str = ""):
+    def runner(argv, timeout, input_text=None):
+        calls.append(list(argv))
+        if argv[-1] == "root":
+            return _ok("restarting adbd as root")
+        if argv[-1] == "id":
+            return _ok("uid=0(root) gid=0(root)")
+        if argv[-1] == "--version":
+            return _ok(f"{version}\n")
+        if argv[-1] == "pidof" or (len(argv) >= 2 and argv[-2] == "pidof"):
+            return _ok(pidof)
+        if "/proc/net/tcp" in argv:
+            return _ok(tcp or "  0: 0100007F:69A2 00000000:0000 0A\n")
+        return _ok()
+
+    return runner
+
+
+def test_device_abi_reads_getprop_not_the_host() -> None:
+    seen: list[list[str]] = []
+
+    def runner(argv, timeout, input_text=None):
+        seen.append(list(argv))
+        return _ok("x86_64\r\n")
+
+    assert device_abi("emulator-5554", Path("adb"), runner=runner) == "x86_64"
+    assert seen[0][-2:] == ["getprop", "ro.product.cpu.abi"]
+    assert device_abi("emulator-5554", Path("adb"), runner=lambda *_a, **_k: _ok("arm64-v8a\n")) == "arm64-v8a"
+    assert device_abi("emulator-5554", Path("adb"), runner=lambda *_a, **_k: _ok("aarch64\n")) is None
+    assert default_abi("aarch64")[0] == "arm64-v8a"
+    asset = frida_server_asset("16.7.19", "x86_64")
+    assert asset["arch"] == "x86_64"
+    assert asset["asset"] == "frida-server-16.7.19-android-x86_64.xz"
+    assert "android-arm" not in asset["asset"]
+
+
+def test_listen_mark_and_server_version_parse() -> None:
+    assert frida_server_listening("  0: 0100007F:69A2 00000000:0000 0A\n")
+    assert not frida_server_listening("  0: 0100007F:270F 00000000:0000 0A\n")
+    assert read_server_version("16.7.19\n") == "16.7.19"
+    assert read_server_version("error: missing\n") is None
+    assert package_process_pid("\n222 333\n") == "222"
+    assert package_process_pid("grep frida\n") is None
+
+
 def test_provision_pushes_cached_server_and_health_checks(tmp_path: Path) -> None:
     binary = tmp_path / "16.7.19" / "x86_64" / "frida-server"
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"\x7fELF")
     calls: list[list[str]] = []
+    slept: list[float] = []
+    result = provision_frida_server(
+        serial="emulator-5554",
+        adb=Path("/sdk/platform-tools/adb"),
+        abi="x86_64",
+        version="16.7.19",
+        runner=_provision_runner(calls),
+        cache_dir=tmp_path,
+        sleep=slept.append,
+        fetcher=lambda *_args, **_kwargs: pytest.fail("download"),
+    )
+    assert result["status"] == "ok"
+    assert result["cached"] is True
+    assert result["listening"] is True
+    assert result["version"] == "16.7.19"
+    assert result["arch"] == "x86_64"
+    assert result["remote"] == "/data/local/tmp/frida-server"
+    assert slept == []
+    push = next(argv for argv in calls if "push" in argv)
+    assert push[-2:] == [str(binary), "/data/local/tmp/frida-server"]
+    assert "x86_64" in push[-2]
+    assert any(argv[-1] == DETACHED_START for argv in calls)
+    assert any(argv[-2:] == ["/data/local/tmp/frida-server", "--version"] for argv in calls)
+    assert all(argv[1:3] == ["-s", "emulator-5554"] for argv in calls)
+
+
+def test_provision_waits_until_the_server_listens(tmp_path: Path) -> None:
+    binary = tmp_path / "16.7.19" / "x86_64" / "frida-server"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+    calls: list[list[str]] = []
+    pidof_calls = {"n": 0}
 
     def runner(argv, timeout, input_text=None):
         calls.append(list(argv))
         if argv[-1] == "root":
-            return _ok("restarting adbd as root")
-        if argv[-1] == "pidof" or (len(argv) >= 2 and argv[-2] == "pidof"):
-            return _ok("4321")
+            return _ok("adbd is already running as root")
+        if argv[-1] == "id":
+            return _ok("uid=0(root)")
+        if argv[-1] == "--version":
+            return _ok("16.7.19\n")
+        if len(argv) >= 2 and argv[-2] == "pidof" and argv[-1] == "frida-server":
+            pidof_calls["n"] += 1
+            return _ok("" if pidof_calls["n"] == 1 else "4321\n")
+        if "/proc/net/tcp" in argv:
+            return _ok("  0: 0100007F:69A2 00000000:0000 0A\n")
         return _ok()
 
     slept: list[float] = []
     result = provision_frida_server(
         serial="emulator-5554",
-        adb=Path("/sdk/platform-tools/adb"),
+        adb=Path("adb"),
         abi="x86_64",
         version="16.7.19",
         runner=runner,
@@ -772,13 +862,105 @@ def test_provision_pushes_cached_server_and_health_checks(tmp_path: Path) -> Non
         fetcher=lambda *_args, **_kwargs: pytest.fail("download"),
     )
     assert result["status"] == "ok"
-    assert result["cached"] is True
-    assert result["remote"] == "/data/local/tmp/frida-server"
-    assert slept == [2]
-    push = next(argv for argv in calls if "push" in argv)
-    assert push[-2:] == [str(binary), "/data/local/tmp/frida-server"]
-    assert any(argv[-2:] == ["/data/local/tmp/frida-server", "-D"] for argv in calls)
-    assert all(argv[1:3] == ["-s", "emulator-5554"] for argv in calls)
+    assert slept == [0.5]
+    assert pidof_calls["n"] == 2
+
+
+def test_provision_rejects_wrong_arch_and_wrong_version(tmp_path: Path) -> None:
+    binary = tmp_path / "16.7.19" / "x86_64" / "frida-server"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+
+    def wrong_arch(argv, timeout, input_text=None):
+        if argv[-1] == "root":
+            return _ok("adbd is already running as root")
+        if argv[-1] == "id":
+            return _ok("uid=0(root)")
+        if argv[-1] == "--version":
+            return {"stdout": "", "stderr": "/data/local/tmp/frida-server: Exec format error", "exit_code": 1}
+        return _ok()
+
+    rejected = provision_frida_server(
+        serial="emulator-5554",
+        adb=Path("adb"),
+        abi="x86_64",
+        version="16.7.19",
+        runner=wrong_arch,
+        cache_dir=tmp_path,
+        sleep=lambda _seconds: None,
+        fetcher=lambda *_args, **_kwargs: pytest.fail("download"),
+    )
+    assert rejected["status"] == "error"
+    assert rejected["step"] == "start"
+    assert "ro.product.cpu.abi" in rejected["error"]
+    assert "Exec format error" in rejected["detail"]
+
+    mismatched = provision_frida_server(
+        serial="emulator-5554",
+        adb=Path("adb"),
+        abi="x86_64",
+        version="16.7.19",
+        runner=_provision_runner([], version="16.1.4"),
+        cache_dir=tmp_path,
+        sleep=lambda _seconds: None,
+        fetcher=lambda *_args, **_kwargs: pytest.fail("download"),
+    )
+    assert mismatched["step"] == "start"
+    assert "16.1.4" in mismatched["error"]
+    assert "16.7.19" in mismatched["error"]
+
+
+def test_provision_reports_when_the_server_never_listens(tmp_path: Path) -> None:
+    binary = tmp_path / "16.7.19" / "x86_64" / "frida-server"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+    result = provision_frida_server(
+        serial="emulator-5554",
+        adb=Path("adb"),
+        abi="x86_64",
+        version="16.7.19",
+        runner=_provision_runner([], pidof="", tcp="  0: 0100007F:0050 00000000:0000 0A\n"),
+        cache_dir=tmp_path,
+        sleep=lambda _seconds: None,
+        ready_attempts=2,
+        fetcher=lambda *_args, **_kwargs: pytest.fail("download"),
+    )
+    assert result["status"] == "error"
+    assert result["step"] == "start"
+    assert "not listening" in result["error"]
+
+
+def test_wait_for_package_process_retries_then_returns_the_pid() -> None:
+    calls = {"n": 0}
+
+    def runner(argv, timeout, input_text=None):
+        assert argv[-2:] == ["pidof", "com.example.app"]
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _ok("")
+        return _ok("222\n")
+
+    slept: list[float] = []
+    result = wait_for_package_process(
+        "emulator-5554",
+        Path("adb"),
+        "com.example.app",
+        runner=runner,
+        sleep=slept.append,
+        attempts=3,
+    )
+    assert result == {"status": "ok", "package_name": "com.example.app", "pid": "222"}
+    assert slept == [0.5]
+    missing = wait_for_package_process(
+        "emulator-5554",
+        Path("adb"),
+        "com.example.app",
+        runner=lambda *_a, **_k: _ok(""),
+        sleep=lambda _seconds: None,
+        attempts=2,
+    )
+    assert missing["step"] == "attach"
+    assert "not running before frida attach" in missing["error"]
 
 
 def test_ensure_binary_reuses_cache(tmp_path: Path) -> None:

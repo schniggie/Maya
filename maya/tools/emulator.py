@@ -1091,12 +1091,66 @@ def _am_start_ok(text: str, exit_code: Any) -> bool:
 
 
 def device_abi(serial: str, adb: Path, *, runner: Runner | None = None) -> str | None:
+    """ABI of the running device. This is ``ro.product.cpu.abi``, not the host machine."""
     run = runner or run_command
     result = run([str(adb), "-s", serial, "shell", "getprop", "ro.product.cpu.abi"], timeout=20)
     abi = (result.get("stdout") or "").strip().replace("\r", "")
     if abi in ALLOWED_ABIS:
         return abi
     return None
+
+
+def package_process_pid(stdout: str) -> str | None:
+    """First pid from ``pidof`` output. Blank lines and a ``grep`` self-match are ignored."""
+    for line in stdout.splitlines():
+        cleaned = line.strip().replace("\r", "")
+        if not cleaned or "grep" in cleaned:
+            continue
+        parts = cleaned.split()
+        if parts and all(part.isdigit() for part in parts):
+            return parts[0]
+    return None
+
+
+def wait_for_package_process(
+    serial: str,
+    adb: Path,
+    package_name: str,
+    *,
+    runner: Runner | None = None,
+    sleep: Callable[[float], None] | None = None,
+    attempts: int = 30,
+    pause_seconds: float = 0.5,
+) -> dict[str, Any]:
+    """Poll ``pidof`` until the app process exists.
+
+    ``am start`` returns when Activity Manager accepts the intent, which is
+    before the process is visible to Frida. Attaching immediately fails with
+    ``unable to find process``.
+    """
+    if not PACKAGE_RE.fullmatch(package_name):
+        return _error("refusing to wait for an invalid package name", package_name=package_name, step="attach")
+    if attempts < 1:
+        return _error("process wait attempts must be positive", step="attach")
+    run = runner or run_command
+    pause = sleep or time.sleep
+    last_text = ""
+    for attempt in range(attempts):
+        result = run(_adb_argv(adb, serial, "shell", "pidof", package_name), timeout=15)
+        if result.get("missing_binary"):
+            return _error("adb is not available", missing="adb", step="attach")
+        last_text = _command_text(result)
+        pid = package_process_pid(result.get("stdout") or "")
+        if pid:
+            return {"status": "ok", "package_name": package_name, "pid": pid}
+        if attempt + 1 < attempts:
+            pause(pause_seconds)
+    return _error(
+        f"{package_name} was not running before frida attach",
+        step="attach",
+        detail=_tail(last_text),
+        package_name=package_name,
+    )
 
 
 def emulator_up(

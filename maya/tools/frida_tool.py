@@ -41,8 +41,11 @@ def frida_spawn(package_name: str, timeout: str = "60") -> dict:
 
 
 @register_tool(sandbox_execution=True)
-def frida_run_script(package_name: str, script: str, timeout: str = "90") -> dict:
-    """Run an arbitrary Frida JavaScript script against a package."""
+def frida_run_script(package_name: str, script: str, timeout: str = "90", device_id: str | None = None) -> dict:
+    """Run an arbitrary Frida JavaScript script against a package.
+
+    ``device_id`` is an adb serial (``-D``). ``FRIDA_HOST`` still wins and uses ``-H``.
+    """
     try:
         timeout_s = int(timeout)
     except (TypeError, ValueError):
@@ -54,10 +57,12 @@ def frida_run_script(package_name: str, script: str, timeout: str = "90") -> dic
         script_path = Path(tmp.name)
 
     try:
+        host = os.environ.get("FRIDA_HOST") or None
         cmd = frida_script_command(
             package_name,
             str(script_path),
-            host=os.environ.get("FRIDA_HOST") or None,
+            host=host,
+            device_id=None if host else device_id,
         )
         result = _run(cmd, timeout=timeout_s)
         result["script_path"] = str(script_path)
@@ -67,15 +72,21 @@ def frida_run_script(package_name: str, script: str, timeout: str = "90") -> dic
 
 
 @register_tool(sandbox_execution=True)
-def frida_run_named_script(package_name: str, name: str, timeout: str = "90") -> dict:
+def frida_run_named_script(
+    package_name: str,
+    name: str,
+    timeout: str = "90",
+    device_id: str | None = None,
+) -> dict:
     """Load one library script by name and inject it with frida_run_script.
 
     Unknown, unreadable, or invalid names return an error dict and do not spawn Frida.
+    ``device_id`` is forwarded so an emulator smoke can target that serial.
     """
     loaded = load_script(name)
     if loaded.get("status") != "ok":
         return loaded
-    result = frida_run_script(package_name, loaded["source"], timeout=timeout)
+    result = frida_run_script(package_name, loaded["source"], timeout=timeout, device_id=device_id)
     result["script"] = loaded["name"]
     result["category"] = loaded["category"]
     return result

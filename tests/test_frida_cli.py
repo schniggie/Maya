@@ -141,6 +141,17 @@ def test_script_command_uses_host_or_usb(monkeypatch: pytest.MonkeyPatch) -> Non
         "hook.js",
         "-q",
     ]
+    assert frida_script_command(PACKAGE, "hook.js", device_id="emulator-5554") == [
+        "frida",
+        "-D",
+        "emulator-5554",
+        "-n",
+        PACKAGE,
+        "-l",
+        "hook.js",
+        "-q",
+    ]
+    assert frida_script_command(PACKAGE, "hook.js", host="10.0.0.8:27042", device_id="emulator-5554")[1] == "-H"
 
     monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (15, 2, 2))
     assert frida_script_command(PACKAGE, "hook.js", host="10.0.0.8:27042")[-2:] == ["--no-pause", "-q"]

@@ -94,11 +94,11 @@ maya --emulator --package dvba_v1.1.0.apk
 What that does:
 
 1. Boot the AVD, or reuse `emulator-5554` if it is already booted. An emulator this command started is torn down at the end. One it reused is left running. `--keep-emulator` leaves either one running.
-2. `adb install -r` the APK. The package name comes from `--target` when that looks like a package, otherwise from the APK manifest.
+2. `adb install -r` the APK. Install must exit 0 and print a `Success` line. Maya then runs `pm path <package>` and fails if that package is not on the device, instead of treating a missing package as a launch problem. The package name comes from `--target` when that looks like a package, otherwise from the APK manifest.
 3. Download `frida-server` for the emulator ABI, push it to `/data/local/tmp/frida-server`, and health-check it. The version is `--frida-version`, then `MAYA_FRIDA_VERSION`, then the installed `frida` distribution, then the pin `16.7.19`. The download URL is only `https://github.com/frida/frida/releases/download/<version>/frida-server-<version>-android-<arch>.xz`.
 4. `frida_list_scripts` and `frida_load_script` must resolve the smoke script from the catalog.
 5. Forward `tcp:9999` and call the companion client's `GET /health`. A missing companion is reported and does not fail the smoke. Damn Vulnerable Bank is not the companion app.
-6. Launch the app and inject the smoke script through `frida_run_named_script`. The default is `enumerate/loaded_classes`. `enumerate/class_methods` is the other usual choice. Names outside `enumerate/` are rejected before the emulator starts.
+6. Resolve the launcher activity and start it, then inject the smoke script through `frida_run_named_script`. Resolution is `adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER <package>`. If that prints no component for the package, Maya reads `pm dump <package>` for the MAIN/LAUNCHER activity. It then runs `adb shell am start -n <package>/<activity>`. A package that is not installed and a package with no launchable activity are separate errors. `monkey -c android.intent.category.LAUNCHER` is not used: on the API 34 image it reports no activities for Damn Vulnerable Bank's `SplashScreen` (`com.app.damnvulnerablebank/.SplashScreen`) after `adb install` has already succeeded. The default script is `enumerate/loaded_classes`. `enumerate/class_methods` is the other usual choice. Names outside `enumerate/` are rejected before the emulator starts.
 7. Write `emulator-smoke.json` under `--output-dir` (default `maya_runs/<package>/`).
 
 ```bash
@@ -108,7 +108,7 @@ maya --emulator --package app.apk --smoke-script enumerate/class_methods --keep-
 
 Shipped enumerate scripts use Frida 16's `Java.perform` bridge. The `dynamic` extra pins Frida 16.7.19 so the client and `frida-server` match. Frida 17 removed that embedded bridge; stay on 16.x with these scripts.
 
-The injector attaches with `frida -U -n <package> -l <script> -q` (or `-H` when `FRIDA_HOST` is set). Frida 16.0.0 removed `--no-pause` and resumes a spawned process by default; passing the flag makes the CLI exit 2 before the script loads. Maya adds `--no-pause` only when `frida --version` is older than 16. An unreadable version omits the flag, which matches the pinned 16.7.19 client. The smoke launches the app and then attaches, so that default resume does not change the enumerate script.
+The injector attaches with `frida -U -n <package> -l <script> -q` (or `-H` when `FRIDA_HOST` is set). Frida 16.0.0 removed `--no-pause` and resumes a spawned process by default; passing the flag makes the CLI exit 2 before the script loads. Maya adds `--no-pause` only when `frida --version` is older than 16. An unreadable version omits the flag, which matches the pinned 16.7.19 client. The smoke starts the resolved launcher activity with `am start -n` and then attaches, so that default resume does not change the enumerate script.
 
 `MAYA_EMULATOR_SMOKE_TIMEOUT` (default 25 seconds) is how long the attach may run. Enumeration scripts keep the session open, so a timeout after the script printed output is a pass.
 
@@ -153,4 +153,4 @@ scripts/emulator_up.sh up
 maya --emulator --package dvba_v1.1.0.apk
 ```
 
-Unit tests in `tests/test_emulator.py` and `tests/test_headless_dynamic.py` cover ABI selection, version resolution, a missing SDK, and the enumerate-only smoke. They do not boot an emulator. A live boot is marked `integration` and skips unless `MAYA_EMULATOR_INTEGRATION=1`.
+Unit tests in `tests/test_emulator.py` and `tests/test_headless_dynamic.py` cover ABI selection, version resolution, a missing SDK, install verification (`Success` plus `pm path`), launcher resolution (`resolve-activity`, `pm dump`, and a package with no launchable activity), and the enumerate-only smoke. They do not boot an emulator. A live boot is marked `integration` and skips unless `MAYA_EMULATOR_INTEGRATION=1`.

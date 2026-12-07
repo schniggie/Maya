@@ -260,7 +260,7 @@ def _smoke(
         "output_dir": str(output_dir),
         "reused": boot.get("reused", False),
     }
-    installed = install_apk(serial, sdk.adb, package_path)
+    installed = install_apk(serial, sdk.adb, package_path, package_name=package_name)
     if installed.get("status") != "ok":
         installed.update(base)
         return installed
@@ -314,6 +314,8 @@ def _smoke(
             "stderr": _trim(injection.get("stderr")),
         },
     }
+    if launched.get("activity"):
+        result["activity"] = launched["activity"]
     if judged.get("status") != "ok":
         result["error"] = judged.get("error")
         result["detail"] = judged.get("detail")

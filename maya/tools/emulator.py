@@ -56,6 +56,16 @@ _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,31}$")
 _DEVICE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _SERIAL_RE = re.compile(r"^emulator-\d+$")
 PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+_MAIN_ACTION = "android.intent.action.MAIN"
+_LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER"
+_DUMP_LOOKBACK = 40
+_COMPONENT_RE = re.compile(
+    r"(?P<pkg>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)"
+    r"/"
+    r"(?P<cls>\.[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)*"
+    r"|[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+)"
+)
+_ACTIVITY_NAME_RE = re.compile(r"(?:^|\s)name=(?P<cls>[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+)")
 
 Which = Callable[[str], str | None]
 Runner = Callable[..., dict[str, Any]]
@@ -805,22 +815,154 @@ def teardown_emulator(
     return _error("adb emu kill failed", detail=text[-400:], serial=serial, exit_code=result.get("exit_code"))
 
 
+def _command_text(result: Mapping[str, Any]) -> str:
+    return f"{result.get('stdout') or ''}\n{result.get('stderr') or ''}"
+
+
+def _tail(text: str, limit: int = 500) -> str:
+    stripped = text.strip()
+    if len(stripped) <= limit:
+        return stripped
+    return stripped[-limit:]
+
+
+def _adb_argv(adb: Path, serial: str, *args: str) -> list[str]:
+    return [str(adb), "-s", serial, *args]
+
+
+def _install_reported_success(text: str, exit_code: Any) -> bool:
+    """True only for adb's own ``Success`` line, and never when a Failure line is present."""
+    if exit_code != 0:
+        return False
+    success = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Failure [") or "INSTALL_FAILED" in stripped or "INSTALL_PARSE_FAILED" in stripped:
+            return False
+        if stripped == "Success":
+            success = True
+    return success
+
+
+def _package_path_present(text: str) -> bool:
+    return any(line.strip().startswith("package:") and line.strip() != "package:" for line in text.splitlines())
+
+
+def _component_for_package(text: str, package_name: str) -> str | None:
+    for match in _COMPONENT_RE.finditer(text):
+        if match.group("pkg") != package_name:
+            continue
+        return f"{match.group('pkg')}/{match.group('cls')}"
+    return None
+
+
+def _named_activity(text: str, package_name: str) -> str | None:
+    prefix = package_name + "."
+    for match in _ACTIVITY_NAME_RE.finditer(text):
+        class_name = match.group("cls")
+        if class_name.startswith(prefix):
+            return f"{package_name}/{class_name}"
+    return None
+
+
+def parse_resolve_activity(text: str, package_name: str) -> str | None:
+    """Return ``pkg/class`` from ``cmd package resolve-activity --brief`` output.
+
+    A line is accepted only when the whole line is that component and the
+    package matches. ``priority=`` lines, ``No activity found``, and a
+    component for a different package are ignored.
+    """
+    if not PACKAGE_RE.fullmatch(package_name):
+        return None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("cmp="):
+            line = line[4:].strip()
+        match = _COMPONENT_RE.fullmatch(line)
+        if match is not None and match.group("pkg") == package_name:
+            return f"{match.group('pkg')}/{match.group('cls')}"
+    return None
+
+
+def parse_package_dump_launcher(text: str, package_name: str) -> str | None:
+    """Return the MAIN/LAUNCHER component from ``pm dump`` or ``dumpsys package``.
+
+    The component is the nearest ``pkg/class`` or ``name=<class>`` above a
+    ``android.intent.category.LAUNCHER`` line whose nearby window also contains
+    ``android.intent.action.MAIN``. Components of other packages are ignored.
+    """
+    if not PACKAGE_RE.fullmatch(package_name):
+        return None
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if _LAUNCHER_CATEGORY not in line:
+            continue
+        start = max(0, index - _DUMP_LOOKBACK)
+        window = lines[start : index + 1]
+        if not any(_MAIN_ACTION in item for item in window):
+            continue
+        for candidate in reversed(window):
+            component = _component_for_package(candidate, package_name)
+            if component is None:
+                component = _named_activity(candidate, package_name)
+            if component is not None:
+                return component
+    return None
+
+
+def _accepted_component(component: str, package_name: str) -> bool:
+    return parse_resolve_activity(component, package_name) == component
+
+
 def install_apk(
     serial: str,
     adb: Path,
     apk: Path,
     *,
+    package_name: str | None = None,
     runner: Runner | None = None,
     timeout: int = 180,
 ) -> dict[str, Any]:
+    """Install one APK. With ``package_name``, also require ``pm path`` to list it.
+
+    ``adb install`` must exit 0 and print a ``Success`` line. A ``Failure`` line
+    is an error even if ``Success`` also appears. When ``package_name`` is set,
+    a Success line whose package is absent from ``pm path`` is an error, so a
+    later launch does not look like a missing activity.
+    """
+    if not apk.is_file():
+        return _error(f"APK not found: {apk}", missing="apk")
+    if package_name is not None and not PACKAGE_RE.fullmatch(package_name):
+        return _error("refusing to verify an invalid package name", package_name=package_name)
     run = runner or run_command
-    result = run([str(adb), "-s", serial, "install", "-r", str(apk)], timeout=timeout)
+    result = run(_adb_argv(adb, serial, "install", "-r", str(apk)), timeout=timeout)
     if result.get("missing_binary"):
         return _error("adb is not available", missing="adb")
-    text = f"{result.get('stdout') or ''}\n{result.get('stderr') or ''}"
-    if result.get("exit_code") == 0 and "Success" in text:
+    text = _command_text(result)
+    if result.get("timed_out") or not _install_reported_success(text, result.get("exit_code")):
+        message = "adb install timed out" if result.get("timed_out") else "adb install failed"
+        return _error(message, detail=_tail(text), exit_code=result.get("exit_code"), package_name=package_name)
+    if package_name is None:
         return {"status": "ok", "serial": serial}
-    return _error("adb install failed", detail=text.strip()[-500:], exit_code=result.get("exit_code"))
+    present = run(_adb_argv(adb, serial, "shell", "pm", "path", package_name), timeout=min(timeout, 30))
+    if present.get("missing_binary"):
+        return _error("adb is not available", missing="adb")
+    path_text = _command_text(present)
+    if present.get("timed_out"):
+        return _error(
+            f"timed out checking whether {package_name} is installed",
+            detail=_tail(path_text),
+            package_name=package_name,
+            timed_out=True,
+        )
+    if present.get("exit_code") == 0 and _package_path_present(path_text):
+        return {"status": "ok", "serial": serial, "package_name": package_name}
+    return _error(
+        f"adb install reported Success but {package_name} is not installed",
+        detail=_tail(path_text),
+        exit_code=present.get("exit_code"),
+        package_name=package_name,
+    )
 
 
 def launch_package(
@@ -831,28 +973,121 @@ def launch_package(
     runner: Runner | None = None,
     timeout: int = 40,
 ) -> dict[str, Any]:
+    """Start the package's launcher activity with ``am start -n``.
+
+    ``monkey -c android.intent.category.LAUNCHER`` reports no activities on the
+    API 34 emulator image even after a successful install. Damn Vulnerable
+    Bank's ``SplashScreen`` is MAIN/LAUNCHER, and that query still aborts.
+    Resolve the component with ``cmd package resolve-activity --brief`` and
+    fall back to ``pm dump``. A missing package and a package with no
+    launchable activity are different errors.
+    """
     if not PACKAGE_RE.fullmatch(package_name):
         return _error("refusing to launch an invalid package name", package_name=package_name)
     run = runner or run_command
-    result = run(
-        [
-            str(adb),
-            "-s",
+    query_timeout = min(timeout, 20)
+
+    listed = run(_adb_argv(adb, serial, "shell", "pm", "path", package_name), timeout=query_timeout)
+    if listed.get("missing_binary"):
+        return _error("adb is not available", missing="adb")
+    if listed.get("timed_out"):
+        return _error(
+            "timed out checking whether the package is installed",
+            package_name=package_name,
+            timed_out=True,
+        )
+    if listed.get("exit_code") != 0 or not _package_path_present(_command_text(listed)):
+        return _error(
+            f"{package_name} is not installed",
+            detail=_tail(_command_text(listed)),
+            package_name=package_name,
+            missing="package",
+            exit_code=listed.get("exit_code"),
+        )
+
+    resolved = run(
+        _adb_argv(
+            adb,
             serial,
             "shell",
-            "monkey",
-            "-p",
-            package_name,
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "-a",
+            _MAIN_ACTION,
             "-c",
-            "android.intent.category.LAUNCHER",
-            "1",
-        ],
-        timeout=timeout,
+            _LAUNCHER_CATEGORY,
+            package_name,
+        ),
+        timeout=query_timeout,
     )
-    text = f"{result.get('stdout') or ''}\n{result.get('stderr') or ''}"
-    if result.get("exit_code") == 0 and "No activities found" not in text:
-        return {"status": "ok", "package_name": package_name}
-    return _error("could not launch the app", detail=text.strip()[-500:], package_name=package_name)
+    if resolved.get("missing_binary"):
+        return _error("adb is not available", missing="adb")
+    resolve_text = _command_text(resolved)
+    component = None if resolved.get("timed_out") else parse_resolve_activity(resolve_text, package_name)
+    dump_text = ""
+    dump_timed_out = False
+    if component is None:
+        dumped = run(_adb_argv(adb, serial, "shell", "pm", "dump", package_name), timeout=query_timeout)
+        if dumped.get("missing_binary"):
+            return _error("adb is not available", missing="adb")
+        dump_text = _command_text(dumped)
+        dump_timed_out = bool(dumped.get("timed_out"))
+        if not dump_timed_out:
+            component = parse_package_dump_launcher(dump_text, package_name)
+
+    if component is None:
+        detail = _tail(resolve_text if not dump_text.strip() else f"{resolve_text}\n{dump_text}")
+        if resolved.get("timed_out") or dump_timed_out:
+            return _error(
+                "timed out resolving the launchable activity",
+                detail=detail,
+                package_name=package_name,
+                timed_out=True,
+            )
+        return _error(
+            f"{package_name} has no launchable activity",
+            detail=detail,
+            package_name=package_name,
+            missing="activity",
+        )
+    if not _accepted_component(component, package_name):
+        return _error(
+            "refusing to start an unexpected activity name",
+            activity=component,
+            package_name=package_name,
+        )
+
+    started = run(_adb_argv(adb, serial, "shell", "am", "start", "-n", component), timeout=timeout)
+    if started.get("missing_binary"):
+        return _error("adb is not available", missing="adb")
+    start_text = _command_text(started)
+    if started.get("timed_out"):
+        return _error(
+            "timed out starting the app",
+            detail=_tail(start_text),
+            package_name=package_name,
+            activity=component,
+            timed_out=True,
+        )
+    if _am_start_ok(start_text, started.get("exit_code")):
+        return {"status": "ok", "package_name": package_name, "activity": component}
+    return _error(
+        "could not launch the app",
+        detail=_tail(start_text),
+        package_name=package_name,
+        activity=component,
+        exit_code=started.get("exit_code"),
+    )
+
+
+def _am_start_ok(text: str, exit_code: Any) -> bool:
+    if exit_code != 0:
+        return False
+    if re.search(r"Error:|Exception|does not exist|unable to resolve", text, re.IGNORECASE):
+        return False
+    return "Starting:" in text or "Activity not started, intent has been delivered" in text
 
 
 def device_abi(serial: str, adb: Path, *, runner: Runner | None = None) -> str | None:

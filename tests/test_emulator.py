@@ -26,8 +26,12 @@ from maya.tools.emulator import (
     emulator_up,
     ensure_avd_home,
     find_sdk,
+    install_apk,
+    launch_package,
     main,
     parse_adb_devices,
+    parse_package_dump_launcher,
+    parse_resolve_activity,
     resolve_avd_home,
     run_command,
     spawn_emulator,
@@ -790,6 +794,256 @@ def test_ensure_binary_reuses_cache(tmp_path: Path) -> None:
     assert result["status"] == "ok"
     assert result["cached"] is True
     assert result["arch"] == "arm64"
+
+
+_DVBA = "com.app.damnvulnerablebank"
+_SPLASH = "com.app.damnvulnerablebank/.SplashScreen"
+_RESOLVE_BRIEF = (
+    "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n"
+    "com.app.damnvulnerablebank/.SplashScreen\n"
+)
+_DUMP_LAUNCHER = """Activity Resolver Table:
+  Non-Data Actions:
+      android.intent.action.MAIN:
+        4a2b1c0d com.app.damnvulnerablebank/.SplashScreen filter 9f8e7d
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.LAUNCHER"
+
+      android.intent.action.VIEW:
+        aabbccdd com.app.damnvulnerablebank/.CurrencyRates filter 112233
+          Action: "android.intent.action.VIEW"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.BROWSABLE"
+"""
+_DUMP_NO_LAUNCHER = """Activity Resolver Table:
+  Non-Data Actions:
+      android.intent.action.VIEW:
+        aabbccdd com.app.damnvulnerablebank/.CurrencyRates filter 112233
+          Action: "android.intent.action.VIEW"
+          Category: "android.intent.category.DEFAULT"
+"""
+_PATH_OK = "package:/data/app/~~x==/com.app.damnvulnerablebank-y==/base.apk\n"
+_START_OK = "Starting: Intent { cmp=com.app.damnvulnerablebank/.SplashScreen }\n"
+
+
+def _dispatch(responses: list[tuple[str, dict]]) -> tuple[list[list[str]], object]:
+    calls: list[list[str]] = []
+
+    def runner(argv, timeout, input_text=None):
+        calls.append(list(argv))
+        for needle, result in responses:
+            if needle in argv:
+                return result
+        raise AssertionError(argv)
+
+    return calls, runner
+
+
+def test_resolve_activity_and_dump_parsers_keep_the_dvba_launcher() -> None:
+    assert parse_resolve_activity(_RESOLVE_BRIEF, _DVBA) == _SPLASH
+    absolute = "com.app.damnvulnerablebank/com.app.damnvulnerablebank.SplashScreen"
+    assert parse_resolve_activity(absolute + "\n", _DVBA) == absolute
+    assert parse_resolve_activity("cmp=" + _SPLASH, _DVBA) == _SPLASH
+    assert parse_resolve_activity("No activity found\n", _DVBA) is None
+    assert parse_resolve_activity("com.android.launcher3/.Launcher\n", _DVBA) is None
+    assert parse_resolve_activity(_SPLASH + "; id\n", _DVBA) is None
+    assert parse_resolve_activity(_RESOLVE_BRIEF, "not a package") is None
+
+    assert parse_package_dump_launcher(_DUMP_LAUNCHER, _DVBA) == _SPLASH
+    assert parse_package_dump_launcher(_DUMP_NO_LAUNCHER, _DVBA) is None
+    other = _DUMP_LAUNCHER.replace(_DVBA, "com.android.settings")
+    assert parse_package_dump_launcher(other, _DVBA) is None
+    named = "\n".join(
+        [
+            "Activity #4:",
+            "  name=com.app.damnvulnerablebank.SplashScreen",
+            "  packageName=com.app.damnvulnerablebank",
+            *["  taskAffinity=null"] * 12,
+            "  intentFilters:",
+            '    Action: "android.intent.action.MAIN"',
+            '    Category: "android.intent.category.LAUNCHER"',
+        ]
+    )
+    assert parse_package_dump_launcher(named, _DVBA) == (
+        "com.app.damnvulnerablebank/com.app.damnvulnerablebank.SplashScreen"
+    )
+    same_line = (
+        "intent={act=android.intent.action.MAIN "
+        "cat=[android.intent.category.LAUNCHER] cmp=com.app.damnvulnerablebank/.SplashScreen}"
+    )
+    assert parse_package_dump_launcher(same_line, _DVBA) == _SPLASH
+
+
+def test_install_requires_success_and_pm_path(tmp_path: Path) -> None:
+    apk = tmp_path / "dvba.apk"
+    apk.write_bytes(b"PK")
+    calls, runner = _dispatch(
+        [
+            ("install", _ok("Performing Streamed Install\nSuccess\n")),
+            ("path", _ok(_PATH_OK)),
+        ]
+    )
+    installed = install_apk("emulator-5554", Path("/sdk/adb"), apk, package_name=_DVBA, runner=runner)
+    assert installed["status"] == "ok"
+    assert installed["package_name"] == _DVBA
+    assert calls[0][-3:] == ["install", "-r", str(apk)]
+    assert calls[1][-3:] == ["pm", "path", _DVBA]
+    assert all(argv[:3] == ["/sdk/adb", "-s", "emulator-5554"] for argv in calls)
+
+    quiet, quiet_runner = _dispatch([("install", _ok("Performing Streamed Install\n"))])
+    missing_success = install_apk("emulator-5554", Path("adb"), apk, package_name=_DVBA, runner=quiet_runner)
+    assert missing_success["status"] == "error"
+    assert missing_success["error"] == "adb install failed"
+    assert len(quiet) == 1
+
+    failed, failed_runner = _dispatch([("install", _ok("Failure [INSTALL_FAILED_NO_MATCHING_ABIS: x]\n", code=1))])
+    abi = install_apk("emulator-5554", Path("adb"), apk, package_name=_DVBA, runner=failed_runner)
+    assert abi["error"] == "adb install failed"
+    assert "INSTALL_FAILED_NO_MATCHING_ABIS" in abi["detail"]
+    assert len(failed) == 1
+
+    both, both_runner = _dispatch([("install", _ok("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\nSuccess\n"))])
+    contradicted = install_apk("emulator-5554", Path("adb"), apk, package_name=_DVBA, runner=both_runner)
+    assert contradicted["status"] == "error"
+    assert len(both) == 1
+
+    absent, absent_runner = _dispatch(
+        [
+            ("install", _ok("Success\n")),
+            ("path", _ok("", code=1)),
+        ]
+    )
+    not_installed = install_apk("emulator-5554", Path("adb"), apk, package_name=_DVBA, runner=absent_runner)
+    assert not_installed["status"] == "error"
+    assert not_installed["error"] == f"adb install reported Success but {_DVBA} is not installed"
+    assert len(absent) == 2
+
+    unchecked, unchecked_runner = _dispatch([("install", _ok("Success\r\n"))])
+    legacy = install_apk("emulator-5554", Path("adb"), apk, runner=unchecked_runner)
+    assert legacy == {"status": "ok", "serial": "emulator-5554"}
+    assert len(unchecked) == 1
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("adb should not run")
+
+    missing = install_apk("emulator-5554", Path("adb"), tmp_path / "missing.apk", package_name=_DVBA, runner=boom)
+    assert missing["missing"] == "apk"
+    invalid = install_apk("emulator-5554", Path("adb"), apk, package_name="not a package", runner=boom)
+    assert "invalid package name" in invalid["error"]
+    no_adb = install_apk(
+        "emulator-5554",
+        Path("adb"),
+        apk,
+        package_name=_DVBA,
+        runner=lambda *_args, **_kwargs: {
+            "missing_binary": True,
+            "error": "missing binary: adb",
+            "stdout": "",
+            "stderr": "",
+            "exit_code": None,
+        },
+    )
+    assert no_adb["missing"] == "adb"
+
+
+def test_launch_starts_the_resolved_dvba_activity() -> None:
+    calls, runner = _dispatch(
+        [
+            ("path", _ok(_PATH_OK)),
+            ("resolve-activity", _ok(_RESOLVE_BRIEF)),
+            ("start", _ok(_START_OK)),
+        ]
+    )
+    launched = launch_package("emulator-5554", Path("/sdk/adb"), _DVBA, runner=runner)
+    assert launched == {"status": "ok", "package_name": _DVBA, "activity": _SPLASH}
+    resolve = next(argv for argv in calls if "resolve-activity" in argv)
+    assert resolve[-6:] == [
+        "--brief",
+        "-a",
+        "android.intent.action.MAIN",
+        "-c",
+        "android.intent.category.LAUNCHER",
+        _DVBA,
+    ]
+    assert calls[-1][-4:] == ["am", "start", "-n", _SPLASH]
+    assert all("monkey" not in arg for argv in calls for arg in argv)
+    assert not any("dump" in argv for argv in calls)
+
+
+def test_launch_falls_back_to_pm_dump_when_resolve_activity_is_empty() -> None:
+    calls, runner = _dispatch(
+        [
+            ("path", _ok(_PATH_OK)),
+            ("resolve-activity", _ok("No activity found\n", code=1)),
+            ("dump", _ok(_DUMP_LAUNCHER)),
+            ("start", _ok(_START_OK)),
+        ]
+    )
+    launched = launch_package("emulator-5554", Path("adb"), _DVBA, runner=runner)
+    assert launched["status"] == "ok"
+    assert launched["activity"] == _SPLASH
+    assert any("dump" in argv for argv in calls)
+    assert calls[-1][-2:] == ["-n", _SPLASH]
+
+    wrong, wrong_runner = _dispatch(
+        [
+            ("path", _ok(_PATH_OK)),
+            ("resolve-activity", _ok("com.android.launcher3/.Launcher\n")),
+            ("dump", _ok(_DUMP_LAUNCHER)),
+            ("start", _ok(_START_OK)),
+        ]
+    )
+    ignored = launch_package("emulator-5554", Path("adb"), _DVBA, runner=wrong_runner)
+    assert ignored["activity"] == _SPLASH
+    assert any("dump" in argv for argv in wrong)
+
+
+def test_launch_reports_a_missing_package_and_no_launchable_activity() -> None:
+    def boom(*_args, **_kwargs):
+        raise AssertionError("adb should not run")
+
+    invalid = launch_package("emulator-5554", Path("adb"), "../evil", runner=boom)
+    assert "invalid package name" in invalid["error"]
+
+    missing_calls, missing_runner = _dispatch([("path", _ok("", code=1))])
+    missing = launch_package("emulator-5554", Path("adb"), _DVBA, runner=missing_runner)
+    assert missing["status"] == "error"
+    assert missing["error"] == f"{_DVBA} is not installed"
+    assert missing["missing"] == "package"
+    assert len(missing_calls) == 1
+
+    none_calls, none_runner = _dispatch(
+        [
+            ("path", _ok(_PATH_OK)),
+            ("resolve-activity", _ok("No activity found\n")),
+            ("dump", _ok(_DUMP_NO_LAUNCHER)),
+        ]
+    )
+    none = launch_package("emulator-5554", Path("adb"), _DVBA, runner=none_runner)
+    assert none["status"] == "error"
+    assert none["error"] == f"{_DVBA} has no launchable activity"
+    assert none["missing"] == "activity"
+    assert not any("monkey" in argv or {"am", "start"} <= set(argv) for argv in none_calls)
+
+    failed_start, start_runner = _dispatch(
+        [
+            ("path", _ok(_PATH_OK)),
+            ("resolve-activity", _ok(_RESOLVE_BRIEF)),
+            (
+                "start",
+                _ok(
+                    "Starting: Intent { cmp=com.app.damnvulnerablebank/.SplashScreen }\n"
+                    "Error: Activity class {com.app.damnvulnerablebank/.SplashScreen} does not exist.\n",
+                    code=0,
+                ),
+            ),
+        ]
+    )
+    refused = launch_package("emulator-5554", Path("adb"), _DVBA, runner=start_runner)
+    assert refused["error"] == "could not launch the app"
+    assert refused["activity"] == _SPLASH
+    assert "does not exist" in refused["detail"]
+    assert len(failed_start) == 3
 
 
 @pytest.mark.integration

@@ -158,7 +158,7 @@ Every bundled script is self-contained. `frida_run_script` injects one file, so 
 
 ### Headless emulator
 
-`maya --emulator` runs the dynamic path against a headless Android emulator. It does not use an LLM, and it is separate from `--static-only`. The smoke installs the APK, starts a matching `frida-server`, checks the Frida catalog and the companion client, injects one `enumerate/` script (`enumerate/loaded_classes` by default), and tears the emulator down.
+`maya --emulator` runs the dynamic path against a headless Android emulator. It does not use an LLM, and it is separate from `--static-only`. The smoke installs the APK and checks that `pm path` shows it, starts a matching `frida-server`, checks the Frida catalog and the companion client, starts the launcher activity with `am start`, injects one `enumerate/` script (`enumerate/loaded_classes` by default), and tears the emulator down.
 
 ```bash
 pip install -e ".[dynamic]"    # frida==16.7.19 and frida-tools==13.6.1

@@ -65,13 +65,22 @@ def test_judge_injection() -> None:
     assert quiet["status"] == "error"
 
 
-def _patch_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, boot: dict, install: dict | None = None) -> list:
-    events: list[str] = []
+class _EventLog(list):
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: dict[str, list] = {}
+
+
+def _patch_smoke(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, boot: dict, install: dict | None = None
+) -> _EventLog:
+    events = _EventLog()
     sdk = _sdk(tmp_path)
 
     def record(name, result):
-        def _call(*_args, **_kwargs):
+        def _call(*_args, **kwargs):
             events.append(name)
+            events.seen.setdefault(name, []).append(kwargs)
             return result
 
         return _call
@@ -97,7 +106,7 @@ def _patch_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, boot: dict,
     )
     monkeypatch.setattr(
         "maya.tools.headless_dynamic.launch_package",
-        record("launch", {"status": "ok"}),
+        record("launch", {"status": "ok", "activity": "com.example.app/.MainActivity"}),
     )
     monkeypatch.setattr(
         "maya.tools.headless_dynamic.frida_run_named_script",
@@ -143,6 +152,8 @@ def test_smoke_loads_enumerate_script_and_tears_down(monkeypatch: pytest.MonkeyP
     assert result["companion"]["available"] is False
     assert result["torn_down"] is True
     assert result["frida_version"] == "16.7.19"
+    assert result["activity"] == "com.example.app/.MainActivity"
+    assert events.seen["install"][0]["package_name"] == "com.example.app"
     assert events[0] == "boot"
     assert "inject" in events
     assert events[-1] == "down"

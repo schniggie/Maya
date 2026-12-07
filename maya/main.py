@@ -142,6 +142,8 @@ def _run_emulator(
         raise SystemExit(2)
     click.echo(f"serial: {result.get('serial')}")
     click.echo(f"package: {result.get('package_name')}")
+    if result.get("activity"):
+        click.echo(f"activity: {result['activity']}")
     click.echo(f"image: {result.get('image')}")
     click.echo(f"frida-server: {result.get('frida_version')} ({result.get('frida_source')})")
     click.echo(f"script: {result.get('script')}")

@@ -23,6 +23,9 @@ import subprocess
 from functools import lru_cache
 
 NO_PAUSE_REMOVED_IN = 16
+# Seconds added on top of the quiet hold so a spawned client can connect and exit
+# before the subprocess timeout kills it.
+SPAWN_CONNECT_GRACE_SECONDS = 15
 _VERSION_TIMEOUT_SECONDS = 8
 _VERSION_LINE = re.compile(r"(?:frida\s+)?(\d+)\.(\d+)(?:\.(\d+))?(?:[.-].*)?", re.IGNORECASE)
 _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
@@ -75,23 +78,51 @@ def script_load_flags(version: tuple[int, int, int] | None) -> list[str]:
     return flags
 
 
+def quiet_hold_seconds(timeout_seconds: int) -> int:
+    """How long ``frida -q -t`` stays open after a spawn.
+
+    ``-q`` with no ``-t`` exits as soon as ``-l`` has been loaded. A spawned
+    process is still suspended then, so ``Java.perform`` has not run.
+    """
+    return max(1, int(timeout_seconds))
+
+
+def script_subprocess_timeout(timeout_seconds: int, *, spawn: bool) -> int:
+    """Subprocess budget. A spawn adds a short connect-and-exit grace past ``-t``."""
+    hold = max(1, int(timeout_seconds))
+    if spawn:
+        return hold + SPAWN_CONNECT_GRACE_SECONDS
+    return hold
+
+
 def frida_script_command(
     package_name: str,
     script_path: str,
     *,
     host: str | None = None,
     device_id: str | None = None,
+    spawn: bool = False,
+    quiet_seconds: int | None = None,
 ) -> list[str]:
-    """Attach to ``package_name`` and load one script.
+    """Load one script against ``package_name``.
 
-    ``host`` selects ``-H`` (remote). ``device_id`` selects ``-D`` (one adb serial,
-    including an emulator). Otherwise the command uses ``-U`` (USB). An empty host
-    stays on the device id or USB. A device id that is not a single token is ignored.
+    ``spawn`` selects ``-f``: Frida starts the app suspended, loads the script,
+    and resumes. The default ``-n`` attaches to a process that is already running.
+    ``host`` selects ``-H``. ``device_id`` selects ``-D`` (one adb serial, including
+    an emulator). Otherwise the command uses ``-U``. An empty host stays on the
+    device id or USB. A device id that is not a single token is ignored.
+
+    ``quiet_seconds`` adds ``-t``. frida-tools 13.6.1 quits quiet mode immediately
+    when ``-t`` is omitted, which is before a spawned VM runs ``Java.perform``.
     """
+    selector = "-f" if spawn else "-n"
     if host:
-        target = ["-H", host, "-n", package_name]
+        target = ["-H", host, selector, package_name]
     elif device_id and _DEVICE_ID_RE.fullmatch(device_id):
-        target = ["-D", device_id, "-n", package_name]
+        target = ["-D", device_id, selector, package_name]
     else:
-        target = ["-U", "-n", package_name]
-    return ["frida", *target, "-l", script_path, *script_load_flags(frida_cli_version())]
+        target = ["-U", selector, package_name]
+    flags = script_load_flags(frida_cli_version())
+    if quiet_seconds is not None and int(quiet_seconds) > 0:
+        flags.extend(["-t", str(int(quiet_seconds))])
+    return ["frida", *target, "-l", script_path, *flags]

@@ -1112,6 +1112,81 @@ def package_process_pid(stdout: str) -> str | None:
     return None
 
 
+_CRASH_LOG_RE = re.compile(
+    r"AndroidRuntime|FATAL EXCEPTION|Fatal signal|beginning of crash|Caused by:|tombstone",
+    re.IGNORECASE,
+)
+
+
+def _crash_blocks(lines: list[str]) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    current: list[str] = []
+    for line in lines:
+        if "FATAL EXCEPTION" in line and current:
+            blocks.append(current)
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def _keep_crash_block(block: list[str], package: str) -> list[str]:
+    blob = "\n".join(block)
+    lowered = blob.lower()
+    if package not in lowered:
+        return []
+    if _CRASH_LOG_RE.search(blob) is None and "has died" not in lowered:
+        return []
+    if any("FATAL EXCEPTION" in line or "AndroidRuntime" in line for line in block):
+        return block
+    return [
+        line for line in block if package in line.lower() and ("has died" in line.lower() or _CRASH_LOG_RE.search(line))
+    ]
+
+
+def crash_log_excerpt(text: str, package_name: str, *, limit: int = 25) -> str:
+    """Crash lines for ``package_name`` only.
+
+    Each ``FATAL EXCEPTION`` starts a block. A block is kept when it names
+    this package. Other processes' crashes are left out.
+    """
+    lines = [line.strip().replace("\r", "") for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    package = package_name.lower()
+    kept: list[str] = []
+    for block in _crash_blocks(lines):
+        kept.extend(_keep_crash_block(block, package))
+    return "\n".join(kept[-limit:])
+
+
+def collect_app_diagnostics(
+    serial: str,
+    adb: Path,
+    package_name: str,
+    *,
+    runner: Runner | None = None,
+) -> dict[str, Any]:
+    """Read ``pidof`` and a crash-only logcat excerpt. Does not change the device.
+
+    A missing ``adb`` returns an empty excerpt so the caller can still report
+    the Frida error.
+    """
+    if not PACKAGE_RE.fullmatch(package_name):
+        return _error("refusing to inspect an invalid package name", package_name=package_name)
+    run = runner or run_command
+    listed = run(_adb_argv(adb, serial, "shell", "pidof", package_name), timeout=15)
+    if listed.get("missing_binary"):
+        return {"status": "ok", "pid": None, "log": "", "missing": "adb"}
+    pid = None if listed.get("timed_out") else package_process_pid(listed.get("stdout") or "")
+    logged = run(_adb_argv(adb, serial, "logcat", "-d", "-t", "200"), timeout=20)
+    log = ""
+    if not logged.get("timed_out") and not logged.get("missing_binary"):
+        log = crash_log_excerpt(_command_text(logged), package_name)
+    return {"status": "ok", "pid": pid, "log": log}
+
+
 def wait_for_package_process(
     serial: str,
     adb: Path,

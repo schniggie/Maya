@@ -2,6 +2,7 @@
 
 This is orchestration around the existing Frida catalog and companion client.
 It does not add scripts. The smoke refuses anything outside ``enumerate/``.
+Frida spawns the package (``-f``) so the script loads before the process resumes.
 """
 
 from __future__ import annotations
@@ -22,12 +23,11 @@ from maya.tools.emulator import (
     SdkLayout,
     boot_emulator,
     build_config,
+    collect_app_diagnostics,
     device_abi,
     find_sdk,
     install_apk,
-    launch_package,
     teardown_emulator,
-    wait_for_package_process,
 )
 from maya.tools.frida_scripts import list_scripts, load_script
 from maya.tools.frida_server import installed_frida_version, provision_frida_server, resolve_frida_version
@@ -35,17 +35,48 @@ from maya.tools.frida_tool import frida_run_named_script
 
 DEFAULT_SMOKE_SCRIPT = "enumerate/loaded_classes"
 _SMOKE_RE = re.compile(r"^enumerate/[A-Za-z0-9_-]+$")
-_FAILURE_MARKERS = (
+# frida-tools 13.6.1 prints "Failed to spawn:" for an attach-by-name miss.
+# get_process raises while the CLI's spawn flag is still set, so the words
+# "Failed to spawn" do not mean Maya passed -f.
+_SERVER_MARKERS = (
     "unable to connect",
-    "failed to spawn",
-    "unable to find process",
-    "device not found",
     "connection refused",
     "unable to communicate",
+    "device not found",
+    "server not running",
+    "connection closed",
+    "failed to spawn: timeout",
 )
-# Frida prints "Failed to attach: …" on stdout when the CLI has no TTY.
-# Retry only those fast connection/process misses. A script error is not one of them.
-_RETRYABLE_MARKERS = _FAILURE_MARKERS + ("connection closed",)
+_CRASH_MARKERS = (
+    "process terminated",
+    "process crashed",
+    "fatal signal",
+    "fatal exception",
+    "has crashed",
+)
+_NEVER_MARKERS = (
+    "unable to find process",
+    "unable to find application",
+)
+_SCRIPT_SIGNAL = re.compile(r'"event"\s*:\s*"(?:ready|hit|done)"')
+_FRIDA_STATUS_LINE = re.compile(
+    r"^(?:"
+    r"spawned `.*?`\. resuming main thread!"
+    r"|process terminated\b.*"
+    r"|process crashed:.*"
+    r"|failed to (?:spawn|attach):.*"
+    r"|unable to .*"
+    r"|device disconnected\."
+    r"|attaching\.\.\."
+    r"|thank you for using frida!"
+    r")$",
+    re.IGNORECASE,
+)
+_KIND_ERROR = {
+    "crashed": "app launched but exited or crashed",
+    "server": "frida-server was not ready",
+    "never": "process never appeared",
+}
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -97,36 +128,117 @@ def _stream_detail(stdout: str, stderr: str) -> str:
     return "\n".join(visible)[-400:]
 
 
-def judge_injection(result: dict[str, Any]) -> dict[str, Any]:
-    """Decide whether a short Frida attach of an enumerate script counted as a smoke pass.
+def _failure_kind(combined: str) -> str:
+    """Classify a Frida CLI failure. Crash wins over a closed connection."""
+    if any(marker in combined for marker in _CRASH_MARKERS):
+        return "crashed"
+    if any(marker in combined for marker in _SERVER_MARKERS):
+        return "server"
+    if any(marker in combined for marker in _NEVER_MARKERS):
+        return "never"
+    return "other"
 
-    Frida 16 prints ``Failed to attach`` on stdout when stdout is not a TTY, and
-    leaves stderr empty. The detail keeps both streams so the failing line is visible.
+
+def script_reported(stdout: str) -> bool:
+    """True when an enumerate script emitted ready, hit, or done."""
+    return _SCRIPT_SIGNAL.search(_plain(stdout)) is not None
+
+
+def judge_injection(result: dict[str, Any], *, spawned: bool = False) -> dict[str, Any]:
+    """Decide whether one enumerate injection counted as a smoke pass.
+
+    ``spawned`` is the ``frida -f`` path. A pass is a script message with
+    ``ready``, ``hit``, or ``done``. Attach-by-name still treats exit 0, or a
+    timeout after any stdout, as a pass.
+
+    Frida writes the failure on stdout when stdout is not a TTY, and leaves
+    stderr empty. The detail keeps both streams.
     """
+    step = "spawn" if spawned else "attach"
     if result.get("missing_binary"):
         return _error(
             "frida CLI is not installed. Install the dynamic extra: pip install -e '.[dynamic]'",
             missing="frida",
-            step="attach",
+            step=step,
+            failure="other",
         )
     stdout = result.get("stdout") or ""
     stderr = result.get("stderr") or ""
-    combined = f"{stdout}\n{stderr}".lower()
+    combined = _plain(f"{stdout}\n{stderr}").lower()
     detail = _stream_detail(stdout, stderr)
-    if result.get("exit_code") == 0:
+    reported = script_reported(stdout)
+    if reported and (result.get("exit_code") == 0 or result.get("timed_out") or spawned):
+        payload: dict[str, Any] = {"status": "ok"}
+        if result.get("timed_out"):
+            payload["note"] = "frida stayed attached until the smoke timeout"
+        return payload
+    if not spawned and result.get("exit_code") == 0:
         return {"status": "ok"}
-    if any(marker in combined for marker in _FAILURE_MARKERS):
-        return _error("frida attach failed", detail=detail, step="attach")
-    if result.get("timed_out") and (stdout.strip() or "spawned" in combined):
+    if not spawned and result.get("timed_out") and (stdout.strip() or "spawned" in combined):
         return {"status": "ok", "note": "frida stayed attached until the smoke timeout"}
+    kind = _failure_kind(combined)
+    if kind in _KIND_ERROR:
+        return _error(_KIND_ERROR[kind], detail=detail, step=step, failure=kind)
     if result.get("timed_out"):
         return _error(
             "enumerate script produced no output before the smoke timeout",
             detail=detail,
-            step="attach",
+            step=step,
+            failure="silent",
         )
-    fallback = _plain(str(result.get("error") or "")) or detail or "frida attach failed"
-    return _error(fallback[-400:], exit_code=result.get("exit_code"), step="attach")
+    if spawned and result.get("exit_code") == 0:
+        return _error(
+            "enumerate script produced no output after spawn",
+            detail=detail,
+            step=step,
+            failure="silent",
+        )
+    fallback = (
+        _plain(str(result.get("error") or "")) or detail or ("frida spawn failed" if spawned else "frida attach failed")
+    )
+    return _error(fallback[-400:], exit_code=result.get("exit_code"), step=step, failure="other")
+
+
+def apply_process_diagnostics(judged: dict[str, Any], diagnostics: Mapping[str, Any]) -> dict[str, Any]:
+    """Add pidof and a crash excerpt to a failed injection.
+
+    A crash excerpt means the process started and then exited, including when
+    Frida only said the process name was missing. A live pid with that same
+    Frida line means the name Frida searched for was not the running process.
+    """
+    updated = dict(judged)
+    if updated.get("status") == "ok" or updated.get("failure") == "server":
+        if diagnostics.get("pid"):
+            updated["process_state"] = "running"
+            updated["process_pid"] = diagnostics["pid"]
+        return updated
+    pid = diagnostics.get("pid")
+    log = str(diagnostics.get("log") or "").strip()
+    notes: list[str] = []
+    if pid:
+        notes.append(f"pidof still sees pid {pid}")
+        updated["process_state"] = "running"
+        updated["process_pid"] = pid
+    else:
+        notes.append("pidof does not see the process")
+        updated["process_state"] = "absent"
+    if log:
+        notes.append(log)
+        updated["log"] = log
+    detail = str(updated.get("detail") or "").strip()
+    combined = "\n".join(part for part in (detail, *notes) if part)
+    if combined:
+        updated["detail"] = combined[-2000:]
+    if log:
+        updated["error"] = _KIND_ERROR["crashed"]
+        updated["failure"] = "crashed"
+        updated["process_state"] = "exited"
+    elif updated.get("failure") == "never" and pid:
+        updated["error"] = "process is running but Frida could not find it by name"
+        updated["process_state"] = "running"
+    elif updated.get("failure") == "crashed":
+        updated["process_state"] = "exited"
+    return updated
 
 
 def attach_with_retry(
@@ -135,28 +247,32 @@ def attach_with_retry(
     *,
     timeout: int,
     device_id: str | None = None,
+    spawn: bool = False,
     attempts: int = 4,
     sleep: Callable[[float], None] | None = None,
     run_script: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Attach by name, retrying a process or connection miss.
+    """Inject one script, optionally by spawning the package.
 
-    A successful attach blocks until ``timeout``. Only a fast failure is retried.
+    A server-not-ready failure is retried. Attach-by-name also retries a
+    missing process. A spawn does not: ``-f`` creates the process, so a
+    missing name or a crash is the result, not a race to retry.
     """
     run = run_script or frida_run_named_script
     pause = sleep or time.sleep
     tries = max(1, attempts)
+    step = "spawn" if spawn else "attach"
     last: dict[str, Any] = {}
-    judged: dict[str, Any] = _error("frida attach failed", step="attach")
+    initial = "frida spawn failed" if spawn else "frida attach failed"
+    judged: dict[str, Any] = _error(initial, step=step, failure="other")
     for attempt in range(tries):
-        last = run(package_name, script, timeout=str(timeout), device_id=device_id)
-        judged = judge_injection(last)
+        last = run(package_name, script, timeout=str(timeout), device_id=device_id, spawn=spawn)
+        judged = judge_injection(last, spawned=spawn)
         if judged.get("status") == "ok":
             return {"injection": last, "judged": judged, "attempts": attempt + 1}
-        text = f"{last.get('stdout') or ''}\n{last.get('stderr') or ''}".lower()
-        retryable = any(marker in text for marker in _RETRYABLE_MARKERS)
+        retryable = judged.get("failure") == "server" or (not spawn and judged.get("failure") == "never")
         if not retryable or attempt + 1 == tries:
-            judged["step"] = "attach"
+            judged["step"] = step
             return {"injection": last, "judged": judged, "attempts": attempt + 1}
         pause(0.5)
     return {"injection": last, "judged": judged, "attempts": tries}
@@ -348,25 +464,13 @@ def _smoke(
         return loaded
 
     companion = probe_companion(serial, sdk.adb)
-    launched = launch_package(serial, sdk.adb, package_name)
-    if launched.get("status") != "ok":
-        launched.update(base)
-        launched["companion"] = companion
-        launched["frida_version"] = chosen["version"]
-        return launched
-
-    ready = wait_for_package_process(serial, sdk.adb, package_name)
-    if ready.get("status") != "ok":
-        ready.update(base)
-        ready["companion"] = companion
-        ready["frida_version"] = chosen["version"]
-        if launched.get("activity"):
-            ready["activity"] = launched["activity"]
-        return ready
-
-    attached = attach_with_retry(package_name, script, timeout=timeout, device_id=serial)
+    attached = attach_with_retry(package_name, script, timeout=timeout, device_id=serial, spawn=True)
     injection = attached["injection"]
     judged = attached["judged"]
+    if judged.get("status") != "ok":
+        diagnostics = collect_app_diagnostics(serial, sdk.adb, package_name)
+        if diagnostics.get("status") == "ok":
+            judged = apply_process_diagnostics(judged, diagnostics)
     result = {
         **base,
         "status": judged.get("status", "error"),
@@ -375,7 +479,6 @@ def _smoke(
         "catalog_count": catalog.get("count", 0),
         "script_bytes": loaded.get("bytes"),
         "companion": companion,
-        "process_pid": ready.get("pid"),
         "injection": {
             "exit_code": injection.get("exit_code"),
             "timed_out": bool(injection.get("timed_out")),
@@ -384,12 +487,14 @@ def _smoke(
             "stderr": _trim(injection.get("stderr")),
         },
     }
-    if launched.get("activity"):
-        result["activity"] = launched["activity"]
+    if judged.get("process_pid"):
+        result["process_pid"] = judged["process_pid"]
     if judged.get("status") != "ok":
         result["error"] = judged.get("error")
         result["detail"] = judged.get("detail")
-        result["step"] = judged.get("step", "attach")
+        result["step"] = judged.get("step", "spawn")
+        if judged.get("process_state"):
+            result["process_state"] = judged["process_state"]
     elif judged.get("note"):
         result["note"] = judged["note"]
     return result

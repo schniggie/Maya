@@ -20,6 +20,8 @@ from maya.tools.emulator import (
     boot_completed,
     boot_emulator,
     build_config,
+    collect_app_diagnostics,
+    crash_log_excerpt,
     default_abi,
     device_abi,
     emulator_argv,
@@ -961,6 +963,44 @@ def test_wait_for_package_process_retries_then_returns_the_pid() -> None:
     )
     assert missing["step"] == "attach"
     assert "not running before frida attach" in missing["error"]
+
+
+def test_crash_log_excerpt_keeps_only_this_package() -> None:
+    text = "\n".join(
+        [
+            "E/AndroidRuntime: FATAL EXCEPTION: main",
+            "E/AndroidRuntime: Process: com.android.systemui, PID: 400",
+            "E/AndroidRuntime: java.lang.RuntimeException: system",
+            "I/ActivityManager: Process system (pid 1) has died",
+            "E/AndroidRuntime: FATAL EXCEPTION: main",
+            "E/AndroidRuntime: Process: com.example.app, PID: 9",
+            "E/AndroidRuntime: java.lang.RuntimeException: boom",
+            "I/ActivityManager: Process com.example.app (pid 9) has died",
+        ]
+    )
+    excerpt = crash_log_excerpt(text, "com.example.app")
+    assert "com.example.app" in excerpt
+    assert "boom" in excerpt
+    assert "systemui" not in excerpt
+    assert "Process system" not in excerpt
+
+
+def test_collect_app_diagnostics_reads_pidof_and_logcat() -> None:
+    seen: list[list[str]] = []
+
+    def runner(argv, timeout, input_text=None):
+        seen.append(list(argv))
+        if argv[-2:] == ["pidof", "com.example.app"]:
+            return _ok("")
+        assert argv[-4:] == ["logcat", "-d", "-t", "200"]
+        return _ok("E/AndroidRuntime: FATAL EXCEPTION: main\nE/AndroidRuntime: Process: com.example.app, PID: 9\n")
+
+    result = collect_app_diagnostics("emulator-5554", Path("adb"), "com.example.app", runner=runner)
+    assert result["status"] == "ok"
+    assert result["pid"] is None
+    assert "FATAL EXCEPTION" in result["log"]
+    assert seen[0][-2:] == ["pidof", "com.example.app"]
+    assert "shell" not in seen[1]
 
 
 def test_ensure_binary_reuses_cache(tmp_path: Path) -> None:

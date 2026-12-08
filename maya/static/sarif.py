@@ -65,6 +65,9 @@ def report_to_sarif(report: dict) -> dict:
             result["properties"]["match"] = _clip(finding["match"], 80)
         if finding.get("masvs"):
             result["properties"]["masvs"] = str(finding["masvs"])
+        code_flows = _code_flows(finding)
+        if code_flows:
+            result["codeFlows"] = code_flows
         package = str(report.get("package") or "")
         if package:
             result["locations"][0]["logicalLocations"] = [
@@ -160,6 +163,42 @@ def _rule(finding: dict, rule_id: str) -> dict:
             "category": category,
         },
     }
+
+
+def _code_flows(finding: dict) -> list[dict] | None:
+    """SARIF thread flow for a Semgrep taint trace. Empty when the finding has none."""
+    trace = finding.get("trace")
+    if not isinstance(trace, list) or not trace:
+        return None
+    locations = []
+    for step in trace:
+        if not isinstance(step, dict):
+            continue
+        file_name = str(step.get("file") or "")
+        line = step.get("line")
+        if not file_name or not isinstance(line, int) or line < 1:
+            continue
+        region: dict = {"startLine": line}
+        column = step.get("column")
+        if isinstance(column, int) and column > 0:
+            region["startColumn"] = column
+        snippet = _clip(step.get("snippet"), 240)
+        if snippet:
+            region["snippet"] = {"text": snippet}
+        locations.append(
+            {
+                "location": {
+                    "message": {"text": _clip(step.get("kind") or "trace", 40)},
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": artifact_uri(file_name)},
+                        "region": region,
+                    },
+                }
+            }
+        )
+    if not locations:
+        return None
+    return [{"threadFlows": [{"locations": locations}]}]
 
 
 def _message(finding: dict) -> str:

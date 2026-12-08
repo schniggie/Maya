@@ -1,8 +1,10 @@
 """Run the bundled Semgrep mobile pack without a network call.
 
-Rules ship inside this package. The scan sets metrics, version checks, registry
+Rules ship inside this package, including the taint rules under
+``semgrep_rules/taint``. The scan sets metrics, version checks, registry
 config, and secret validation off, and it does not post findings anywhere.
 Matched text is masked with the secrets scanner before it is stored.
+Taint findings keep a source-to-sink trace taken from Semgrep's dataflow_trace.
 """
 
 from __future__ import annotations
@@ -87,6 +89,18 @@ OFFLINE_NOTE = (
     "Semgrep ran offline with the bundled mobile rule pack. "
     "Metrics, version checks, registry rules, and secret validation are disabled."
 )
+TAINT_NOTE = (
+    "Taint tracking is intraprocedural. A value that crosses a method or a file is not reported. "
+    "Objective-C rules do not treat method parameters as sources."
+)
+# Semgrep 1.188 omits dataflow_trace unless a settings file contains a token.
+# This placeholder is not a credential and is never exported as SEMGREP_APP_TOKEN.
+_TRACE_SETTINGS = (
+    "has_shown_metrics_notification: false\n"
+    "anonymous_user_id: 00000000-0000-4000-8000-000000000001\n"
+    "api_token: maya-offline-trace\n"
+)
+_MAX_TRACE_STEPS = 12
 _SKIPPED_NOTE = "Semgrep failed, so the bundled mobile rule pack was skipped. Secret scanning still ran."
 
 
@@ -134,6 +148,7 @@ def build_semgrep_command(executable: list[str], root: Path, rules_dir: Path | N
         "--no-secrets-validation",
         "--quiet",
         "--json",
+        "--dataflow-traces",
         "--timeout=20",
         "--timeout-threshold=10",
         f"--max-target-bytes={MAX_TARGET_BYTES}",
@@ -222,7 +237,7 @@ def merge_findings(
             continue
         seen.add(key)
         merged.append(finding)
-    return merged
+    return _prefer_traced_findings(merged)
 
 
 def load_rule_catalog(rules_dir: Path | None = None) -> tuple[list[dict[str, str]], list[str]]:
@@ -274,13 +289,15 @@ def run_semgrep(root: Path, relatives: list[str]) -> SemgrepPass:
     except ValueError as exc:
         return SemgrepPass([], [f"{_SKIPPED_NOTE} {exc}"], [], False)
     try:
-        with tempfile.TemporaryDirectory(prefix="maya-semgrep-home-") as home:
+        with tempfile.TemporaryDirectory(prefix="maya-semgrep-home-") as home_name:
+            home = Path(home_name)
+            _enable_offline_traces(home)
             completed = subprocess.run(
                 command,
                 capture_output=True,
                 text=True,
                 timeout=SEMGREP_TIMEOUT_SECONDS,
-                env=semgrep_environment(Path(home)),
+                env=semgrep_environment(home),
                 cwd=str(root),
                 check=False,
             )
@@ -296,7 +313,7 @@ def run_semgrep(root: Path, relatives: list[str]) -> SemgrepPass:
     findings, notes, parsed = _parse_semgrep_output(root, completed, catalog)
     if not parsed:
         return SemgrepPass([], [*notes, *catalog_notes], [], False)
-    return SemgrepPass(findings[:MAX_FINDINGS], [OFFLINE_NOTE, *catalog_notes, *notes], catalog, True)
+    return SemgrepPass(findings[:MAX_FINDINGS], [OFFLINE_NOTE, TAINT_NOTE, *catalog_notes, *notes], catalog, True)
 
 
 def _parse_semgrep_output(
@@ -384,17 +401,26 @@ def _result_to_finding(
     masked = mask_evidence(_source_line(root, relative, line) or message)
     safe_path = relative.replace("`", "").replace("\n", "")[:500]
     evidence = f"{safe_path}:{line}: {masked}"[:2000]
-    return {
+    trace = parse_dataflow_trace(root, extra.get("dataflow_trace"))
+    source = next((step for step in trace if step["kind"] == "source"), None)
+    if source:
+        poc = (
+            f"Open {safe_path}:{line}. Untrusted data at {source['file']}:{source['line']} "
+            "reaches this sink. The text stored in this report is masked."
+        )
+    else:
+        poc = (
+            f"Open {safe_path}:{line}. Bundled rule {rule_id} matched this source. "
+            "The text stored in this report is masked."
+        )
+    finding: dict[str, object] = {
         "id": _finding_id(rule_id, safe_path, line, column_no),
         "title": title,
         "severity": severity,
         "category": category,
         "masvs": masvs,
         "description": message[:2000],
-        "poc": (
-            f"Open {safe_path}:{line}. Bundled rule {rule_id} matched this source. "
-            "The text stored in this report is masked."
-        ),
+        "poc": poc[:2000],
         "impact": impact[:2000],
         "remediation": remediation[:2000],
         "evidence": evidence,
@@ -405,6 +431,113 @@ def _result_to_finding(
         "column": column_no,
         "match": masked[:200],
         "engine": "semgrep",
+    }
+    if trace:
+        finding["trace"] = trace
+    return finding
+
+
+def parse_dataflow_trace(root: Path, trace: object) -> list[dict[str, object]]:
+    """Turn Semgrep's dataflow_trace into masked source, propagator, and sink steps."""
+    if not isinstance(trace, dict):
+        return []
+    steps: list[dict[str, object]] = []
+    _walk_trace(root, trace.get("taint_source"), "source", steps)
+    for var in trace.get("intermediate_vars") or []:
+        if isinstance(var, dict):
+            step = _trace_step(root, "propagator", var.get("location"), var.get("content"))
+            if step:
+                steps.append(step)
+    _walk_trace(root, trace.get("taint_sink"), "sink", steps)
+    compact: list[dict[str, object]] = []
+    seen: set[tuple[str, str, int, str]] = set()
+    for step in steps:
+        key = (str(step["kind"]), str(step["file"]), int(step["line"]), str(step["snippet"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        compact.append(step)
+        if len(compact) >= _MAX_TRACE_STEPS:
+            break
+    return compact
+
+
+def _enable_offline_traces(home: Path) -> None:
+    """Write the local settings Semgrep needs in order to keep dataflow traces.
+
+    The file lives only in the temporary home passed to that process.
+    """
+    text = _TRACE_SETTINGS
+    for folder in (home / ".semgrep", home / ".config" / ".semgrep"):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "settings.yml").write_text(text, encoding="utf-8")
+
+
+def _prefer_traced_findings(findings: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Drop a pattern finding that repeats a traced finding on the same line and category."""
+    traced = {
+        (str(item.get("file")), int(item.get("line") or 0), str(item.get("category") or ""))
+        for item in findings
+        if item.get("trace")
+    }
+    if not traced:
+        return findings
+    kept: list[dict[str, object]] = []
+    for item in findings:
+        key = (str(item.get("file")), int(item.get("line") or 0), str(item.get("category") or ""))
+        if not item.get("trace") and key in traced and item.get("engine") == "semgrep":
+            continue
+        kept.append(item)
+    return kept
+
+
+def _walk_trace(root: Path, node: object, kind: str, steps: list[dict[str, object]]) -> None:
+    if not isinstance(node, list) or len(node) != 2 or not isinstance(node[0], str):
+        return
+    tag, payload = node
+    if tag == "CliLoc" and isinstance(payload, list) and len(payload) >= 2:
+        step = _trace_step(root, kind, payload[0], payload[1])
+        if step:
+            steps.append(step)
+        return
+    if tag != "CliCall" or not isinstance(payload, list) or len(payload) < 3:
+        return
+    loc = payload[0]
+    if isinstance(loc, list) and len(loc) >= 2:
+        step = _trace_step(root, "propagator", loc[0], loc[1])
+        if step:
+            steps.append(step)
+    for var in payload[1] or []:
+        if isinstance(var, dict):
+            step = _trace_step(root, "propagator", var.get("location"), var.get("content"))
+            if step:
+                steps.append(step)
+    _walk_trace(root, payload[2], kind, steps)
+
+
+def _trace_step(root: Path, kind: str, location: object, content: object) -> dict[str, object] | None:
+    if not isinstance(location, dict):
+        return None
+    relative = _relative(root, str(location.get("path") or ""))
+    start = location.get("start") if isinstance(location.get("start"), dict) else {}
+    line = start.get("line")
+    column = start.get("col", start.get("column"))
+    if not relative or not isinstance(line, int) or line < 1:
+        return None
+    column_no = column if isinstance(column, int) and column > 0 else 1
+    raw = content if isinstance(content, str) else ""
+    if not raw.strip() or raw.strip() == "requires login":
+        raw = _source_line(root, relative, line)
+    snippet = mask_evidence(raw)
+    if not snippet.strip():
+        return None
+    safe_path = relative.replace("`", "").replace("\n", "")[:500]
+    return {
+        "kind": kind,
+        "file": safe_path,
+        "line": line,
+        "column": column_no,
+        "snippet": snippet[:240],
     }
 
 

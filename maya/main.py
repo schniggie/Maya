@@ -21,6 +21,8 @@ from maya.skills import list_available_skills_with_sources, set_cli_skills_dir
 from maya.static.scan import FAIL_ON_LEVELS, run_static_ipa_scan, run_static_scan, static_scan_exit_code
 from maya.telemetry import Tracer
 from maya.telemetry.event_bus import Event, EventBus, EventType
+from maya.whitebox.ingest import source_label
+from maya.whitebox.scan import run_whitebox_scan
 
 # ── Ensure unbuffered output for Docker / headless ──────────
 os.environ.setdefault("PYTHONUNBUFFERED", "1")
@@ -85,6 +87,34 @@ def _run_static_only(package: str | None, target: str | None, output_dir: str | 
         raise SystemExit(2)
     stats = result["stats"]
     click.echo(f"package: {result['package']}")
+    click.echo(
+        "findings: "
+        f"{stats['findings']} ({stats['critical']} critical, {stats['high']} high, "
+        f"{stats['medium']} medium, {stats['low']} low, {stats['info']} info)"
+    )
+    click.echo(f"fail-on: {fail_on}")
+    click.echo(f"output: {output_dir}")
+    click.echo(f"sarif: {output_dir}/report.sarif")
+    if code == 1:
+        click.echo(f"fail-on {fail_on}: a finding is at or above the threshold", err=True)
+        raise SystemExit(1)
+
+
+def _run_whitebox(source: str, target: str | None, output_dir: str | None, fail_on: str) -> None:
+    """Scan a source directory or git URL. No LLM and no device."""
+    if output_dir is None:
+        output_dir = f"maya_runs/{target or source_label(source)}"
+    try:
+        result = run_whitebox_scan(source, output_dir=output_dir, target=target)
+    except Exception as exc:
+        click.echo(f"whitebox scan failed: {exc}", err=True)
+        raise SystemExit(2) from exc
+    code = static_scan_exit_code(result, fail_on)
+    if code == 2:
+        click.echo(str(result.get("error") or "whitebox scan failed"), err=True)
+        raise SystemExit(2)
+    stats = result["stats"]
+    click.echo(f"source: {result['source']}")
     click.echo(
         "findings: "
         f"{stats['findings']} ({stats['critical']} critical, {stats['high']} high, "
@@ -178,7 +208,12 @@ def _is_headless() -> bool:
     "--static-only",
     is_flag=True,
     default=False,
-    help="Deterministic APK or IPA static analysis. No LLM or device. Writes report.sarif.",
+    help="Deterministic APK, IPA, or source scan. No LLM or device. Writes report.sarif.",
+)
+@click.option(
+    "--source",
+    default=None,
+    help="With --static-only, scan a source directory or git URL for hardcoded secrets. No LLM or device.",
 )
 @click.option(
     "--fail-on",
@@ -267,6 +302,7 @@ def cli(
     model: str | None,
     api_key: str | None,
     static_only: bool,
+    source: str | None,
     fail_on: str,
     emulator: bool,
     avd_api: int | None,
@@ -308,6 +344,8 @@ def cli(
       maya --static-only --package app.apk
       maya --static-only --package app.ipa
       maya --static-only --package app.apk --fail-on high
+      maya --static-only --source ./app
+      maya --static-only --source https://github.com/org/app.git
       maya --emulator --package dvba_v1.1.0.apk
       maya --target com.app.example --package app.ipa
     """
@@ -347,6 +385,12 @@ def cli(
     if package and not target:
         target = Path(package).stem
 
+    if source and package:
+        raise click.UsageError("--source and --package are separate scans. Pass one of them.")
+    if source and emulator:
+        raise click.UsageError("--source is a device-free scan. It does not use --emulator.")
+    if source and not static_only:
+        raise click.UsageError("--source requires --static-only. Example: maya --static-only --source ./app")
     if emulator and static_only:
         raise click.UsageError("--emulator and --static-only are separate paths. Run one at a time.")
     if emulator:
@@ -366,6 +410,9 @@ def cli(
         )
         return
     if static_only:
+        if source:
+            _run_whitebox(source, target, output_dir, fail_on)
+            return
         _run_static_only(package, target, output_dir, fail_on)
         return
     if fail_on != "none":

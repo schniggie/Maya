@@ -39,25 +39,30 @@ def report_to_sarif(report: dict) -> dict:
     for finding in findings:
         rule_id = _rule_id(finding, rule_index, rules)
         severity = _severity(finding)
+        location_uri = artifact_uri(str(finding["file"])) if finding.get("file") else uri
+        physical: dict = {"artifactLocation": {"uri": location_uri}}
+        line = finding.get("line")
+        if isinstance(line, int) and line > 0:
+            region: dict = {"startLine": line}
+            column = finding.get("column")
+            if isinstance(column, int) and column > 0:
+                region["startColumn"] = column
+            physical["region"] = region
         result: dict = {
             "ruleId": rule_id,
             "ruleIndex": rule_index[rule_id],
             "level": _LEVEL[severity],
             "kind": "review" if severity == "info" else "fail",
             "message": {"text": _message(finding)},
-            "locations": [
-                {
-                    "physicalLocation": {
-                        "artifactLocation": {"uri": uri},
-                    }
-                }
-            ],
+            "locations": [{"physicalLocation": physical}],
             "partialFingerprints": {"mayaFindingId": str(finding.get("id") or rule_id)},
             "properties": {
                 "severity": severity,
                 "category": str(finding.get("category") or ""),
             },
         }
+        if finding.get("match"):
+            result["properties"]["match"] = _clip(finding["match"], 80)
         if finding.get("masvs"):
             result["properties"]["masvs"] = str(finding["masvs"])
         package = str(report.get("package") or "")
@@ -67,20 +72,21 @@ def report_to_sarif(report: dict) -> dict:
             ]
         results.append(result)
 
+    driver_name = str(report.get("scanner") or "maya-static")
     run: dict = {
         "tool": {
             "driver": {
-                "name": "maya-static",
+                "name": driver_name,
                 "version": _tool_version(),
                 "informationUri": "https://github.com/schniggie/Maya",
                 "rules": rules,
             }
         },
-        "automationDetails": {"id": "maya-static/"},
+        "automationDetails": {"id": f"{driver_name}/"},
         "invocations": [{"executionSuccessful": True}],
         "results": results,
         "properties": {
-            "scanner": "maya-static",
+            "scanner": driver_name,
             "package": str(report.get("package") or ""),
         },
     }
@@ -109,6 +115,12 @@ def artifact_uri(apk: str) -> str:
 
 
 def _rule_id(finding: dict, rule_index: dict[str, int], rules: list[dict]) -> str:
+    explicit = str(finding.get("rule_id") or "").strip()
+    if explicit:
+        if explicit not in rule_index:
+            rule_index[explicit] = len(rules)
+            rules.append(_rule(finding, explicit))
+        return explicit
     slug = _SLUG.sub("-", str(finding.get("title") or "finding").lower()).strip("-") or "finding"
     base = f"maya-static/{slug[:80]}"
     finding_id = str(finding.get("id") or "")

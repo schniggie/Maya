@@ -1,6 +1,6 @@
 # Whitebox source scan
 
-`maya --static-only --source` reads application source instead of an APK or IPA. It does not use an LLM or a device, and it does not send anything the scanner found to a network service. This slice ingests a tree, reports hardcoded secrets, and runs a bundled Semgrep pack for Android and iOS source. It does not trace taint, scan dependencies, or add a whitebox agent role. Those stay on the [roadmap](ROADMAP.md).
+`maya --static-only --source` reads application source instead of an APK or IPA. It does not use an LLM or a device, and it does not send anything the scanner found to a network service. This slice ingests a tree, reports hardcoded secrets, runs a bundled Semgrep pack for Android and iOS source, and tracks untrusted data from mobile sources to dangerous sinks. It does not scan dependencies or add a whitebox agent role. Those stay on the [roadmap](ROADMAP.md).
 
 ## Run it
 
@@ -12,7 +12,7 @@ maya --static-only --source https://github.com/org/app.git --output-dir maya_run
 
 `--source` requires `--static-only`. It is separate from `--package` and from `--emulator`. `--fail-on none|low|medium|high|critical` is the same gate as the binary static scan: exit `1` when a finding is at or above the threshold, exit `2` when the scan cannot run, exit `0` otherwise. The default is `none`.
 
-Reports are the same four files the binary scan writes: `report.json`, `report.md`, `report.html`, and `report.sarif` (SARIF 2.1.0). The scanner name is `maya-whitebox`. Each finding has a rule id, severity, file, line, a masked match, and a short remediation note. Secret findings use `MASVS-STORAGE-1`. Semgrep findings use the MASVS id on that rule. Both passes feed `--fail-on`.
+Reports are the same four files the binary scan writes: `report.json`, `report.md`, `report.html`, and `report.sarif` (SARIF 2.1.0). The scanner name is `maya-whitebox`. Each finding has a rule id, severity, file, line, a masked match, and a short remediation note. A taint finding also has a `trace` list of source, propagator, and sink steps. Markdown and HTML print that trace. SARIF carries it as `codeFlows` when the trace has locations. Secret findings use `MASVS-STORAGE-1`. Semgrep findings use the MASVS id on that rule. Secrets, pattern findings, and taint findings all feed `--fail-on`.
 
 `pip install -e ".[dev]"` and `pip install "maya-agent[whitebox]"` pin `semgrep==1.188.0`. If that command is not on `PATH`, the report says the Semgrep pass was skipped and the secrets pass still runs.
 
@@ -96,9 +96,9 @@ The allowlist is read only up to 64 KiB, and only that many bytes are loaded. A 
 
 ## Semgrep pack
 
-After the secrets pass, Maya runs Semgrep on the same tree with the YAML pack in `maya/whitebox/semgrep_rules/`. The config argument is that directory. The invocation is:
+After the secrets pass, Maya runs Semgrep on the same tree with the YAML pack in `maya/whitebox/semgrep_rules/`, including the taint rules under `taint/`. The config argument is that directory. The invocation is:
 
-`semgrep scan --metrics=off --disable-version-check --oss-only --no-git-ignore --no-rewrite-rule-ids --no-secrets-validation --quiet --json`
+`semgrep scan --metrics=off --disable-version-check --oss-only --no-git-ignore --no-rewrite-rule-ids --no-secrets-validation --quiet --json --dataflow-traces`
 
 `SEMGREP_SEND_METRICS` is `off`. `SEMGREP_APP_TOKEN` and `SEMGREP_RULES` are removed from the child environment, and Semgrep gets a temporary home directory so a logged-in settings file cannot turn metrics or a registry pack back on. There is no `p/` or `r/` registry fetch and no URL upload. The child also gets the walker directory excludes, a 1 MiB target cap, and include globs for `.java`, `.kt`, `.kts`, `.swift`, `.m`, `.mm`, `.xml`, `.plist`, and `.gradle`.
 
@@ -158,6 +158,53 @@ Semgrep 1.188 replaces the matched source in its JSON with a login placeholder. 
 
 The pack is detection only. A match is a source pattern to inspect. It is not a payload, and it is not sent anywhere.
 
+## Taint tracking
+
+After the same Semgrep invocation, rules in `maya/whitebox/semgrep_rules/taint/` use `mode: taint`. Each rule lists mobile sources, dangerous sinks, and a sanitizer where one is meaningful. A finding is reported only when untrusted data reaches a sink in the same function. The trace is Semgrep's `dataflow_trace`, stored as `trace` with `kind` of `source`, `propagator`, or `sink`, plus file, line, column, and a masked snippet.
+
+Semgrep 1.188 omits that trace from JSON unless its settings file contains a token. Maya writes a fixed placeholder into the temporary home directory the child already uses. The placeholder is not a credential, it is not `SEMGREP_APP_TOKEN`, and metrics, version checks, and registry access stay off.
+
+A taint finding on the same file, line, and category as a pattern finding replaces that pattern finding. A hardcoded-secret overlap is still dropped in favor of the secrets pass. Secret-like text in the trace is masked with the same masker.
+
+Tracking is intraprocedural. A value returned from another method, or read from another file, is not followed. Objective-C method parameters are not sources: the Semgrep Objective-C parser does not accept method definitions, so those rules use `webpageURL`, `query`, the pasteboard string, and `WKScriptMessage.body`. An `if let` binding in Swift can also drop the trace.
+
+| Rule | Severity | What it tracks |
+| --- | --- | --- |
+| `maya.android.taint-sql` | high | Java Intent, deep-link, provider, clipboard, or script input into `rawQuery` / `execSQL` |
+| `maya.android.taint-webview-url` | high | Java untrusted input into `loadUrl` / `postUrl` |
+| `maya.android.taint-webview-html` | high | Java untrusted input into `loadData` / `loadDataWithBaseURL` |
+| `maya.android.taint-webview-js` | high | Java untrusted input into `evaluateJavascript` |
+| `maya.android.taint-command` | critical | Java untrusted input into `Runtime.exec` / `ProcessBuilder` |
+| `maya.android.taint-path` | high | Java untrusted input into a file path |
+| `maya.android.taint-intent` | high | Java untrusted Intent started or broadcast |
+| `maya.android.taint-log` | medium | Java untrusted password, token, or secret written to `Log` |
+| `maya.android.taint-reflection` | high | Java untrusted input into `Class.forName` or a class loader |
+| `maya.android.kotlin-taint-sql` | high | Kotlin equivalent of the SQL rule |
+| `maya.android.kotlin-taint-webview-url` | high | Kotlin equivalent of the WebView URL rule |
+| `maya.android.kotlin-taint-webview-html` | high | Kotlin equivalent of the WebView HTML rule |
+| `maya.android.kotlin-taint-webview-js` | high | Kotlin equivalent of the WebView script rule |
+| `maya.android.kotlin-taint-command` | critical | Kotlin equivalent of the command rule |
+| `maya.android.kotlin-taint-path` | high | Kotlin equivalent of the path rule |
+| `maya.android.kotlin-taint-intent` | high | Kotlin equivalent of the intent rule |
+| `maya.android.kotlin-taint-log` | medium | Kotlin equivalent of the log rule |
+| `maya.android.kotlin-taint-reflection` | high | Kotlin equivalent of the class-loading rule |
+| `maya.ios.taint-webview` | high | Swift URL, pasteboard, or script-message input into `WKWebView` |
+| `maya.ios.taint-sql` | high | Swift untrusted input into `sqlite3_exec` / `sqlite3_prepare` |
+| `maya.ios.taint-path` | high | Swift untrusted input into a file path |
+| `maya.ios.taint-log` | medium | Swift untrusted password, token, or secret written to `print` / `NSLog` |
+| `maya.ios.taint-predicate` | high | Swift untrusted input into `NSPredicate` format |
+| `maya.ios.objc-taint-webview` | high | Objective-C URL, pasteboard, or script-message input into `WKWebView` |
+| `maya.ios.objc-taint-sql` | high | Objective-C untrusted input into `sqlite3_exec` / `sqlite3_prepare` |
+| `maya.ios.objc-taint-path` | high | Objective-C untrusted input into a file path |
+| `maya.ios.objc-taint-log` | medium | Objective-C untrusted password, token, or secret written to `NSLog` |
+| `maya.ios.objc-taint-predicate` | high | Objective-C untrusted input into `predicateWithFormat:` |
+
+Android sources are Intent extras, `getData` / `getQueryParameter`, a deep-link `Uri`, `ContentProvider` query arguments, a `@JavascriptInterface` parameter, `EditText` text, a received broadcast `Intent`, and the clipboard. iOS sources are `application(_:open:)`, `webpageURL`, URL query and query items, the pasteboard, and `WKScriptMessage.body`.
+
+Sanitizers are narrow. SQL can go through `DatabaseUtils.sqlEscapeString` or a bound argument. WebView URLs can go through `Uri.encode` or `URLEncoder.encode`. HTML can go through `Html.escapeHtml` or `TextUtils.htmlEncode`. A path can go through the file's last segment. An Intent is not reported when the same value receives `setComponent(null)` and `setSelector(null)` before it is launched. A constant string is not a source.
+
+The rules are detection only. A match is a flow to inspect. It is not a payload, and it is not sent anywhere.
+
 ## Later slices
 
-Language-aware parsing, taint analysis, correlation with dynamic findings, dependency scanning, and a `whitebox` agent role are not in this command.
+Language-aware parsing, correlation with dynamic findings, dependency scanning, and a `whitebox` agent role are not in this command.

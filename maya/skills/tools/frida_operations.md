@@ -31,7 +31,7 @@ Before ANY Frida tool call, verify the following:
    - Check: `device_shell(command="getenforce")`
    - If needed: `device_shell(command="su -c setenforce 0")`
 
-5. **No phone**: `maya --emulator --package app.apk` boots a headless google_apis AVD, pushes a frida-server whose ABI is `ro.product.cpu.abi` and whose version matches the client, starts it as root with `setsid` (so the API 34 shell does not reap it), waits until port 27042 is open, waits until the app process exists, and injects one `enumerate/` script with `frida -D <serial>`. `scripts/emulator_up.sh up` only boots the AVD. See `docs/emulator.md`.
+5. **No phone**: `maya --emulator --package app.apk` boots a headless google_apis AVD, pushes a frida-server whose ABI is `ro.product.cpu.abi` and whose version matches the client, starts it as root with `setsid` (so the API 34 shell does not reap it), waits until port 27042 is open, and spawns the app with `frida -D <serial> -f <package>` so one `enumerate/` script loads before the process resumes. `scripts/emulator_up.sh up` only boots the AVD. See `docs/emulator.md`.
 
 ## When to Use Which Frida Mode
 
@@ -82,12 +82,13 @@ Prefer separate `frida_run_named_script` calls. Concatenate sources only when th
 | Hook fires but no output | `send()` not called, or message callback issue | Ensure script uses `send()` for output |
 | App crashes on attach | Anti-Frida detection | Switch to `frida_stealth` skill |
 | "Failed to spawn: unable to find application" | Wrong package name | Check with `device_shell(command="pm list packages \| grep target")` |
+| "Failed to spawn: unable to find process with name" | Attach-by-name (`-n`) ran when that process was not in Frida's list. frida-tools 13.6.1 still says "Failed to spawn" because it clears the spawn flag only after `get_process` returns | The emulator smoke uses `frida -f` so the process does not have to be running already. For an app that is already up, compare `pidof` with `frida-ps` |
 | Hooks not hitting | Class not loaded yet | Use `frida_spawn` for early hooks, or add `Java.scheduleOnMainThread` |
 | "Process terminated" | Frida injection detected and killed | Escalate to next stealth tier |
 | Timeout with no output | Script error or infinite loop | Check stderr for JS syntax errors |
 
 ## Version Notes
 
-- Frida 16.x: stable Java.perform API, improved iOS support. Spawn resumes by default. `--no-pause` was removed in 16.0.0 and the CLI rejects it.
+- Frida 16.x: stable Java.perform API, improved iOS support. Spawn resumes by default. `--no-pause` was removed in 16.0.0 and the CLI rejects it. The emulator smoke passes `-t` with `-q` so quiet mode stays open until `Java.perform` runs after that resume.
 - Frida 15.x: spawn stays paused unless `--no-pause` is set. Maya still passes that flag when `frida --version` is older than 16.
 - Always download frida-server matching your `frida --version` from https://github.com/frida/frida/releases

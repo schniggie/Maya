@@ -15,7 +15,9 @@ from maya.frida_cli import (
     frida_cli_version,
     frida_script_command,
     parse_frida_cli_version,
+    quiet_hold_seconds,
     script_load_flags,
+    script_subprocess_timeout,
 )
 from maya.runtime.tool_server import FridaSessionManager
 from maya.tools.compliance_tool import _frida_cmd
@@ -157,6 +159,26 @@ def test_script_command_uses_host_or_usb(monkeypatch: pytest.MonkeyPatch) -> Non
     assert frida_script_command(PACKAGE, "hook.js", host="10.0.0.8:27042")[-2:] == ["--no-pause", "-q"]
 
 
+def test_spawn_command_uses_file_target_and_quiet_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (16, 7, 19))
+    assert quiet_hold_seconds(25) == 25
+    assert script_subprocess_timeout(25, spawn=True) == 40
+    assert script_subprocess_timeout(25, spawn=False) == 25
+    spawned = frida_script_command(
+        PACKAGE,
+        "hook.js",
+        device_id="emulator-5554",
+        spawn=True,
+        quiet_seconds=25,
+    )
+    assert spawned == ["frida", "-D", "emulator-5554", "-f", PACKAGE, "-l", "hook.js", "-q", "-t", "25"]
+    assert "-n" not in spawned
+
+    monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (15, 2, 2))
+    legacy = frida_script_command(PACKAGE, "hook.js", spawn=True, quiet_seconds=8)
+    assert legacy == ["frida", "-U", "-f", PACKAGE, "-l", "hook.js", "--no-pause", "-q", "-t", "8"]
+
+
 def test_frida_run_script_gates_no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
@@ -191,6 +213,23 @@ def test_frida_run_script_gates_no_pause(monkeypatch: pytest.MonkeyPatch) -> Non
         "-q",
     ]
     assert not Path(legacy["script_path"]).exists()
+
+    monkeypatch.delenv("FRIDA_HOST", raising=False)
+    monkeypatch.setattr("maya.frida_cli.frida_cli_version", lambda: (16, 7, 19))
+    spawned = frida_run_script(PACKAGE, SCRIPT, timeout="13", device_id="emulator-5554", spawn=True)
+    assert calls[2] == [
+        "frida",
+        "-D",
+        "emulator-5554",
+        "-f",
+        PACKAGE,
+        "-l",
+        spawned["script_path"],
+        "-q",
+        "-t",
+        "13",
+    ]
+    assert not Path(spawned["script_path"]).exists()
 
 
 def test_compliance_command_gates_no_pause(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

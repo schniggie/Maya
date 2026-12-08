@@ -1,0 +1,84 @@
+rules:
+  - id: maya.ios.log-sensitive
+    message: A Swift log or print call includes a password, token, secret, or similar value.
+    severity: WARNING
+    languages: [swift]
+    metadata:
+      title: Sensitive value logged in Swift
+      maya-severity: medium
+      category: logging
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-532"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Device logs and the console retain this message.
+      remediation: Log an event name. Do not interpolate passwords, tokens, or secrets.
+    patterns:
+      - pattern-either:
+          - pattern: print($MSG)
+          - pattern: debugPrint($MSG)
+          - pattern: NSLog($MSG)
+      - metavariable-regex:
+          metavariable: $MSG
+          regex: (?i).*(password|passwd|secret|token|credential|api[_-]?key)
+
+  - id: maya.ios.objc-log-sensitive
+    message: NSLog is called with a format string that names a password, token, or secret.
+    severity: WARNING
+    languages: [objc]
+    metadata:
+      title: Sensitive value logged in Objective-C
+      maya-severity: medium
+      category: logging
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-532"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Device logs retain this NSLog message.
+      remediation: Remove credentials from NSLog format strings.
+    patterns:
+      - pattern: NSLog($FMT, ...)
+      - metavariable-regex:
+          metavariable: $FMT
+          regex: (?i).*(password|passwd|secret|token|credential)
+
+  - id: maya.ios.webview-file-access
+    message: A WebKit preference turns on file URL access, which lets file URLs read other files.
+    severity: ERROR
+    languages: [swift]
+    metadata:
+      title: WebKit file URL access
+      maya-severity: high
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-200"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: File URLs loaded in the web view can read other files the app can read.
+      remediation: Do not set allowFileAccessFromFileURLs or allowUniversalAccessFromFileURLs to true.
+    pattern-either:
+      - pattern: '$PREFS.setValue(true, forKey: "allowFileAccessFromFileURLs")'
+      - pattern: '$PREFS.setValue(true, forKey: "allowUniversalAccessFromFileURLs")'
+
+  - id: maya.ios.uiwebview
+    message: UIWebView is deprecated and enables file access behaviors that WKWebView leaves off.
+    severity: WARNING
+    languages: [objc]
+    metadata:
+      title: UIWebView used
+      maya-severity: medium
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-477"
+      confidence: HIGH
+      likelihood: LOW
+      impact: MEDIUM
+      maya-impact: UIWebView is a legacy view with a broader file and script surface than WKWebView.
+      remediation: Replace UIWebView with WKWebView and leave file URL access disabled.
+    pattern-either:
+      - pattern: "[[UIWebView alloc] init]"
+      - pattern: "[[UIWebView alloc] initWithFrame:$FRAME]"
+      - pattern: "[UIWebView new]"

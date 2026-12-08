@@ -1,0 +1,114 @@
+rules:
+  - id: maya.ios.ats-arbitrary-loads
+    message: NSAllowsArbitraryLoads disables App Transport Security for the domains that inherit this exception.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.plist"
+    metadata:
+      title: App Transport Security allows arbitrary loads
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-319"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: The app can open cleartext connections that App Transport Security would otherwise block.
+      remediation: Remove NSAllowsArbitraryLoads. Name specific domains that still need an exception.
+    pattern-regex: '(?s)<key>\s*NSAllowsArbitraryLoads\s*</key>\s*<true(?:\s*/>|\s*>\s*</true\s*>)'
+
+  - id: maya.ios.ats-insecure-http
+    message: An ATS exception sets NSExceptionAllowsInsecureHTTPLoads, which permits cleartext HTTP for that domain.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.plist"
+    metadata:
+      title: ATS exception allows insecure HTTP
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-319"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: The named domain can be contacted without TLS.
+      remediation: Remove NSExceptionAllowsInsecureHTTPLoads and serve the domain over TLS.
+    pattern-regex: '(?s)<key>\s*NSExceptionAllowsInsecureHTTPLoads\s*</key>\s*<true(?:\s*/>|\s*>\s*</true\s*>)'
+
+  - id: maya.ios.ats-weak-tls
+    message: An ATS exception allows TLS 1.0 or TLS 1.1.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.plist"
+    metadata:
+      title: ATS exception allows a weak TLS version
+      maya-severity: medium
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-327"
+      confidence: HIGH
+      likelihood: LOW
+      impact: MEDIUM
+      maya-impact: TLS 1.0 and TLS 1.1 are obsolete and are not a current transport baseline.
+      remediation: Set NSExceptionMinimumTLSVersion to TLSv1.2 or later, or remove the exception.
+    pattern-regex: '(?s)<key>\s*NSExceptionMinimumTLSVersion\s*</key>\s*<string>\s*TLSv1(?:\.0|\.1)?\s*</string>'
+
+  - id: maya.ios.ats-web-or-media
+    message: App Transport Security allows arbitrary loads for web content or media.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.plist"
+    metadata:
+      title: ATS allows arbitrary web or media loads
+      maya-severity: medium
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-319"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Web views or media loads can use cleartext even when the rest of the app does not.
+      remediation: Remove NSAllowsArbitraryLoadsInWebContent and NSAllowsArbitraryLoadsForMedia.
+    pattern-regex: '(?s)<key>\s*NSAllowsArbitraryLoads(?:InWebContent|ForMedia)\s*</key>\s*<true(?:\s*/>|\s*>\s*</true\s*>)'
+
+  - id: maya.ios.trust-all-credential
+    message: An authentication challenge is completed with the server trust as a credential, without a separate trust decision in this call.
+    severity: ERROR
+    languages: [swift]
+    metadata:
+      title: Server trust accepted as a credential
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-295"
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: The session accepts the certificate chain presented by the peer for this challenge.
+      remediation: Evaluate the trust with the platform API and cancel the challenge when evaluation fails.
+    pattern: "$HANDLER(.useCredential, URLCredential(trust: $TRUST))"
+
+  - id: maya.ios.objc-trust-all
+    message: A server trust object is turned into a URL credential. That is the call used to accept the peer certificate.
+    severity: ERROR
+    languages: [objc]
+    metadata:
+      title: Server trust converted to a URL credential
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-295"
+      confidence: MEDIUM
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: The peer certificate is packaged as a credential the session can accept.
+      remediation: Evaluate SecTrust and cancel the challenge when the platform does not accept the chain.
+    pattern: "[NSURLCredential credentialForTrust:$TRUST]"

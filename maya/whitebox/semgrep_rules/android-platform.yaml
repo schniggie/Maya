@@ -1,0 +1,121 @@
+rules:
+  - id: maya.android.manifest-debuggable
+    message: android:debuggable is true, so a debugger can attach to this build.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/AndroidManifest.xml"
+    metadata:
+      title: Debuggable application manifest
+      maya-severity: high
+      category: resilience
+      masvs: MASVS-RESILIENCE-4
+      cwe: "CWE-489"
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: A debugger can attach to the process and inspect memory on a device that allows it.
+      remediation: Set android:debuggable to false on every build that leaves the developer machine.
+    pattern-regex: 'android:debuggable\s*=\s*["'']true["'']'
+
+  - id: maya.android.manifest-allow-backup
+    message: android:allowBackup is true, so adb backup can copy private app data off the device.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "**/AndroidManifest.xml"
+    metadata:
+      title: Application backup enabled
+      maya-severity: medium
+      category: storage
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-530"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: A backup of the app sandbox can include preferences, databases, and files.
+      remediation: Set android:allowBackup to false, or ship data extraction rules that exclude secrets.
+    pattern-regex: 'android:allowBackup\s*=\s*["'']true["'']'
+
+  - id: maya.android.manifest-cleartext
+    message: android:usesCleartextTraffic is true, so the app may send traffic without TLS.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/AndroidManifest.xml"
+    metadata:
+      title: Cleartext traffic permitted
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-319"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: The platform will allow cleartext HTTP for this application unless a network security config narrows it.
+      remediation: Set android:usesCleartextTraffic to false and serve endpoints over TLS.
+    pattern-regex: 'android:usesCleartextTraffic\s*=\s*["'']true["'']'
+
+  - id: maya.android.exported-provider
+    message: A content provider sets android:exported to true, so other apps can call it.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/AndroidManifest.xml"
+    metadata:
+      title: Exported content provider
+      maya-severity: high
+      category: platform
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-926"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: Other applications can reach this provider's query and openFile surfaces.
+      remediation: Set android:exported to false unless another app must bind. Require a signature permission when it must be exported.
+    pattern-regex: '(?s)<provider\b[^>]*android:exported\s*=\s*["'']true["''][^>]*>'
+
+  - id: maya.android.exported-receiver
+    message: A broadcast receiver sets android:exported to true, so other apps can send it broadcasts.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "**/AndroidManifest.xml"
+    metadata:
+      title: Exported broadcast receiver
+      maya-severity: medium
+      category: platform
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-926"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Other applications can deliver broadcasts to this receiver.
+      remediation: Set android:exported to false for receivers that only the app should invoke. Otherwise require a signature permission.
+    pattern-regex: '(?s)<receiver\b[^>]*android:exported\s*=\s*["'']true["''][^>]*>'
+
+  - id: maya.android.release-debuggable
+    message: A release build type sets debuggable to true.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.gradle"
+        - "**/*.kts"
+    metadata:
+      title: Release build is debuggable
+      maya-severity: high
+      category: resilience
+      masvs: MASVS-RESILIENCE-4
+      cwe: "CWE-489"
+      confidence: MEDIUM
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: The release build type can be attached to a debugger.
+      remediation: Set debuggable to false, or isDebuggable to false, on the release build type.
+    pattern-regex: '(?s)(?:\brelease\s*\{|getByName\(\s*"release"\s*\)\s*\{)[^}]*\b(?:isDebuggable|debuggable)\s*=?\s*true\b'

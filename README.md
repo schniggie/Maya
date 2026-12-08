@@ -64,7 +64,7 @@ maya --target PACKAGE_NAME --package PATH_TO_APK_OR_IPA [--device SERIAL] [OPTIO
 | `--model` | LLM: `openai/gpt-4o`, `anthropic/claude-sonnet-4-20250514`, etc. |
 | `--api-key` | LLM API key (override env var) |
 | `--static-only` | Scan an APK, IPA, `.app` bundle, or `--source` tree with no LLM or device |
-| `--source` | With `--static-only`, scan a source directory or git URL for hardcoded secrets |
+| `--source` | With `--static-only`, scan a source directory or git URL for secrets and bundled Semgrep rules |
 | `--fail-on none\|low\|medium\|high\|critical` | With `--static-only`, exit 1 at this severity or above (default: `none`) |
 | `--output-dir` | Report directory. `--static-only` writes json, markdown, html, and SARIF |
 | `--emulator` | Boot a headless Android emulator, install the APK, start frida-server, smoke one `enumerate/` script, then tear it down. No LLM |
@@ -101,7 +101,7 @@ maya --static-only --package app.ipa --output-dir maya_runs/app
 
 `--fail-on` defaults to `none`. Exit `1` when a finding is at or above the threshold, and exit `2` when the package cannot be scanned.
 
-The same command scans source instead of a built artifact. `--source` is a directory or a git URL (shallow-cloned, then removed). It looks for hardcoded secrets, masks every match, and writes the same four reports. No LLM key and no device. See [docs/whitebox.md](docs/whitebox.md).
+The same command scans source instead of a built artifact. `--source` is a directory or a git URL (shallow-cloned, then removed). It looks for hardcoded secrets and runs the bundled Semgrep mobile pack offline, masks every match, and writes the same four reports. No LLM key and no device. `pip install -e ".[dev]"` pins `semgrep==1.188.0` for that pass. See [docs/whitebox.md](docs/whitebox.md).
 
 ```bash
 maya --static-only --source ./app --output-dir maya_runs/app
@@ -267,7 +267,7 @@ ruff check . && ruff format .                  # Lint & format
 - [LLM Configuration](docs/llm-configuration.md) — All provider options
 - [Building & Infrastructure](docs/building-and-infrastructure.md) — Docker & host setup
 - [Roadmap](docs/ROADMAP.md) — Planned features
-- [Whitebox source scan](docs/whitebox.md) — Directory or git URL, hardcoded-secrets scanner, no device
+- [Whitebox source scan](docs/whitebox.md) — Directory or git URL, secrets scanner, offline Semgrep pack, no device
 - [Contributing](CONTRIBUTING.md) — How to contribute
 
 ## License

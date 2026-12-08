@@ -201,7 +201,7 @@ Core options:
   --model TEXT               LiteLLM model string (e.g. openai/gpt-4o)
   --api-key TEXT             LLM API key
   --static-only              APK, IPA, .app, or --source scan. No LLM or device
-  --source PATH-OR-GIT-URL   With --static-only, hardcoded-secrets scan of a directory or git URL
+  --source PATH-OR-GIT-URL   With --static-only, secrets and Semgrep scan of a directory or git URL
   --fail-on [none|low|medium|high|critical]
                              With --static-only, exit 1 at this severity or above
   --emulator                 Headless AVD dynamic smoke. No LLM. Separate from --static-only
@@ -464,7 +464,7 @@ Full documentation lives in [`docs/`](docs/INDEX.md):
 |-------|-------------|
 | [LLM Configuration](docs/llm-configuration.md) | Using any model provider with Maya |
 | [iOS support](docs/ios.md) | Device-free IPA scan and what still needs a device |
-| [Whitebox source scan](docs/whitebox.md) | Source directory or git URL, hardcoded-secrets scanner, no device |
+| [Whitebox source scan](docs/whitebox.md) | Source directory or git URL, secrets scanner, offline Semgrep pack, no device |
 | [Companion App](docs/companion-app.md) | Android & iOS on-device companion setup |
 | [Building & Infrastructure](docs/building-and-infrastructure.md) | Docker, sandbox, host setup |
 | [Releasing](docs/release.md) | Tag a version, publish the GHCR image, open a GitHub Release |
@@ -491,7 +491,7 @@ Full documentation lives in [`docs/`](docs/INDEX.md):
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan. Highlights:
 
 - **iOS Companion** — Complete the jailbreak-side Swift companion with full module parity
-- **Whitebox Testing** — Source ingestion and a hardcoded-secrets scanner (`maya --static-only --source`). Parsing, Semgrep, taint analysis, and a whitebox agent role are still planned
+- **Whitebox Testing** — Source ingestion, a hardcoded-secrets scanner, and a bundled offline Semgrep pack (`maya --static-only --source`). Parsing, taint analysis, and a whitebox agent role are still planned
 - **CI/CD Integration** — GitHub Actions / GitLab CI pipeline templates for automated scanning
 - **Emulator Support** — First-class Android emulator (AVD) and iOS Simulator support
 - **Dynamic Frida Scripts** — AI-generated scripts, Frida CodeShare integration, runtime script selection

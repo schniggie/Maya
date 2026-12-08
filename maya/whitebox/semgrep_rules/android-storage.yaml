@@ -1,0 +1,66 @@
+rules:
+  - id: maya.android.world-readable-file
+    message: A file or preference is opened with MODE_WORLD_READABLE or MODE_WORLD_WRITEABLE, so other apps can read or write it.
+    severity: ERROR
+    languages: [java, kotlin]
+    metadata:
+      title: World-readable Android file
+      maya-severity: high
+      category: storage
+      masvs: MASVS-STORAGE-1
+      cwe: "CWE-276"
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: Other apps on the device can read or modify data stored with a world-readable or world-writable mode.
+      remediation: Open files and preferences with MODE_PRIVATE. Move secrets to the Android Keystore or encrypted storage.
+    patterns:
+      - pattern-either:
+          - pattern: getSharedPreferences($NAME, $MODE)
+          - pattern: $CTX.getSharedPreferences($NAME, $MODE)
+          - pattern: openFileOutput($NAME, $MODE)
+          - pattern: $CTX.openFileOutput($NAME, $MODE)
+      - metavariable-regex:
+          metavariable: $MODE
+          regex: .*MODE_WORLD_(READABLE|WRITEABLE).*
+
+  - id: maya.android.external-storage
+    message: Environment.getExternalStorageDirectory is shared storage. Secrets written there are not private to the app.
+    severity: WARNING
+    languages: [java, kotlin]
+    metadata:
+      title: External storage path
+      maya-severity: medium
+      category: storage
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-312"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Data on external storage can be read by other apps or by anyone with access to the device storage.
+      remediation: Keep secrets in the app-private files directory or encrypted storage. Use external storage only for data the user expects to share.
+    pattern: Environment.getExternalStorageDirectory()
+
+  - id: maya.android.prefs-sensitive
+    message: A password, token, or similar value is written to SharedPreferences, which is plain XML on disk.
+    severity: WARNING
+    languages: [java, kotlin]
+    metadata:
+      title: Sensitive SharedPreferences value
+      maya-severity: medium
+      category: storage
+      masvs: MASVS-STORAGE-1
+      cwe: "CWE-312"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: SharedPreferences are stored in the app sandbox as XML and are included in backups unless that is turned off.
+      remediation: Store credentials in the Android Keystore or an encrypted store. Do not put tokens or passwords in SharedPreferences.
+    patterns:
+      - pattern-either:
+          - pattern: $EDITOR.putString($KEY, $VALUE)
+          - pattern: $EDITOR.putString($KEY, $VALUE).apply()
+          - pattern: $EDITOR.putString($KEY, $VALUE).commit()
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '(?i)^["''][^"'']*(password|passwd|secret|token|api[_-]?key|credential|session)[^"'']*["'']$'

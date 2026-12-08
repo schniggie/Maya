@@ -1,0 +1,134 @@
+rules:
+  - id: maya.android.pending-intent-mutable
+    message: A PendingIntent is created with FLAG_MUTABLE, so another app can change the wrapped intent.
+    severity: ERROR
+    languages: [java, kotlin]
+    metadata:
+      title: Mutable PendingIntent
+      maya-severity: high
+      category: ipc
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-927"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: A mutable PendingIntent can be altered by an application that receives it.
+      remediation: Use FLAG_IMMUTABLE unless this PendingIntent must be updated, and then fill the base intent before it is handed out.
+    patterns:
+      - pattern-either:
+          - pattern: PendingIntent.getActivity(..., $FLAGS)
+          - pattern: PendingIntent.getActivities(..., $FLAGS)
+          - pattern: PendingIntent.getBroadcast(..., $FLAGS)
+          - pattern: PendingIntent.getService(..., $FLAGS)
+          - pattern: PendingIntent.getForegroundService(..., $FLAGS)
+      - metavariable-regex:
+          metavariable: $FLAGS
+          regex: .*FLAG_MUTABLE.*
+
+  - id: maya.android.implicit-broadcast
+    message: An implicit broadcast carries extras. Any app that registers for the action can receive them.
+    severity: WARNING
+    languages: [java]
+    metadata:
+      title: Implicit broadcast with extras
+      maya-severity: medium
+      category: ipc
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-927"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Extras on an implicit broadcast are delivered to every receiver that accepts the action.
+      remediation: Send the broadcast to an explicit component, or call setPackage with this application's package name.
+    pattern-either:
+      - pattern: |
+          $INTENT = new Intent($ACTION);
+          ...
+          $INTENT.putExtra($KEY, $VALUE);
+          ...
+          sendBroadcast($INTENT);
+      - pattern: |
+          $INTENT = new Intent($ACTION);
+          ...
+          $INTENT.putExtra($KEY, $VALUE);
+          ...
+          $CONTEXT.sendBroadcast($INTENT);
+
+  - id: maya.android.kotlin-implicit-broadcast
+    message: An implicit broadcast carries extras. Any app that registers for the action can receive them.
+    severity: WARNING
+    languages: [kotlin]
+    metadata:
+      title: Implicit broadcast with extras in Kotlin
+      maya-severity: medium
+      category: ipc
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-927"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Extras on an implicit broadcast are delivered to every receiver that accepts the action.
+      remediation: Send the broadcast to an explicit component, or call setPackage with this application's package name.
+    pattern-either:
+      - pattern: |
+          $INTENT = Intent($ACTION)
+          ...
+          $INTENT.putExtra($KEY, $VALUE)
+          ...
+          sendBroadcast($INTENT)
+      - pattern: |
+          $INTENT = Intent($ACTION)
+          ...
+          $INTENT.putExtra($KEY, $VALUE)
+          ...
+          $CONTEXT.sendBroadcast($INTENT)
+
+  - id: maya.android.intent-parse-uri
+    message: Intent.parseUri builds an intent from a string. Starting that intent without clearing its component lets the string choose the destination.
+    severity: WARNING
+    languages: [java, kotlin]
+    metadata:
+      title: Parsed intent is not sanitized
+      maya-severity: medium
+      category: ipc
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-926"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: A parsed intent keeps the component and selector that were encoded in the URI until the app clears them.
+      remediation: After parseUri, call setComponent(null) and setSelector(null) before the intent is started.
+    patterns:
+      - pattern: Intent.parseUri($URI, $FLAGS)
+      - pattern-not-inside: |
+          $INTENT = Intent.parseUri($URI, $FLAGS);
+          ...
+          $INTENT.setComponent(null);
+          ...
+          $INTENT.setSelector(null);
+
+  - id: maya.android.log-sensitive
+    message: A log call includes a password, token, secret, or similar value.
+    severity: WARNING
+    languages: [java, kotlin]
+    metadata:
+      title: Sensitive value written to logcat
+      maya-severity: medium
+      category: logging
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-532"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Logcat retains this message, and other holders of the READ_LOGS privilege can read it on older platforms.
+      remediation: Remove credentials and tokens from log statements. Log a stable event name instead of the value.
+    patterns:
+      - pattern-either:
+          - pattern: Log.$METHOD($TAG, $MSG)
+          - pattern: Log.$METHOD($TAG, $MSG, $EX)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(d|i|v|w|e|wtf)$
+      - metavariable-regex:
+          metavariable: $MSG
+          regex: (?i).*(password|passwd|secret|token|api[_-]?key|credential)

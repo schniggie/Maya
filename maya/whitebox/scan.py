@@ -16,15 +16,17 @@ from maya.whitebox.ingest import (
     walk_source,
 )
 from maya.whitebox.secrets import MAX_FINDINGS, RULES, load_allowlist, scan_text
+from maya.whitebox.semgrep_scan import merge_findings, run_semgrep
 
 
 def run_whitebox_scan(source: str, output_dir: str | None = None, target: str | None = None) -> dict:
-    """Scan a source directory or a git URL for hardcoded secrets.
+    """Scan a source directory or a git URL for secrets and mobile code patterns.
 
     A git URL is shallow-cloned into a temporary directory that is removed
     before this function returns. Findings use paths relative to that tree.
-    The raw secret is not stored on the report. When ``output_dir`` is set and
-    the scan succeeds, the four static reports are written.
+    The raw secret is not stored on the report. Semgrep uses the bundled rule
+    pack and does not contact a registry. When ``output_dir`` is set and the
+    scan succeeds, the four static reports are written.
     """
     try:
         kind = classify_source(source)
@@ -66,7 +68,14 @@ def _scan_directory(root: Path, *, display: str, target: str | None) -> dict:
             notes.append(f"stopped after {MAX_FINDINGS} findings")
             findings = findings[:MAX_FINDINGS]
             break
+    semgrep = run_semgrep(root, walked.relatives)
+    notes.extend(semgrep.notes)
+    findings = merge_findings(findings, semgrep.findings)
     findings.sort(key=lambda item: (str(item["file"]), int(item["line"]), int(item["column"]), str(item["rule_id"])))
+    if len(findings) > MAX_FINDINGS:
+        findings = findings[:MAX_FINDINGS]
+        if not any(note.startswith("stopped after") for note in notes):
+            notes.append(f"stopped after {MAX_FINDINGS} findings")
     skipped = walked.skipped_large + walked.skipped_binary + walked.skipped_symlink + walked.skipped_unreadable
     notes = _notes(
         notes,
@@ -82,14 +91,17 @@ def _scan_directory(root: Path, *, display: str, target: str | None) -> dict:
         "status": "ok",
         "scanner": "maya-whitebox",
         "kind": "whitebox",
-        "summary": f"{stats['findings']} hardcoded-secret findings for {label}",
+        "summary": f"{stats['findings']} whitebox findings for {label}",
         "target": label,
         "source": display,
         "artifact": display,
         "package": label,
         "files_scanned": scanned,
         "files_skipped": skipped,
-        "rules": [{"id": rule.rule_id, "name": rule.name, "severity": rule.severity} for rule in RULES],
+        "rules": [
+            {"id": rule.rule_id, "name": rule.name, "severity": rule.severity, "source": "secrets"} for rule in RULES
+        ]
+        + semgrep.rules,
         "findings": findings,
         "api_endpoints": [],
         "stats": stats,

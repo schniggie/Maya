@@ -213,7 +213,10 @@ def _is_headless() -> bool:
 @click.option(
     "--source",
     default=None,
-    help="With --static-only, scan a source directory or git URL for hardcoded secrets. No LLM or device.",
+    help=(
+        "With --static-only, scan a source directory or git URL for hardcoded secrets "
+        "and bundled Semgrep mobile rules. No LLM or device."
+    ),
 )
 @click.option(
     "--fail-on",

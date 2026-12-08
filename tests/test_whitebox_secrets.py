@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -623,6 +624,35 @@ def test_clone_failure_and_rejected_urls(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert classify_source(str(tmp_path / "missing-dir")) == "missing"
     assert source_label("https://github.com/org/app.git") == "app"
     assert source_label("git@github.com:org/app.git") == "app"
+
+
+def test_oversized_allowlist_is_ignored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rule = "maya.secrets.aws-access-key-id\n"
+    monkeypatch.setattr("maya.whitebox.secrets.MAX_ALLOWLIST_BYTES", len(rule.encode()))
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "Main.java").write_text(f'class Main {{ String k = "{AWS_LIVE}"; }}\n', encoding="utf-8")
+    (root / ".maya-secrets-allow").write_text(rule + ("# trailing\n" * 20), encoding="utf-8")
+    result = run_whitebox_scan(str(root))
+    assert [item["rule_id"] for item in result["findings"]] == ["maya.secrets.aws-access-key-id"]
+    assert any("larger than" in note for note in result["notes"])
+
+
+def test_long_allowlist_pattern_is_ignored() -> None:
+    allowlist, notes = parse_allowlist("path:" + ("*" * 300))
+    assert allowlist.entries == ()
+    assert any("longer than" in note for note in notes)
+    assert path_matches("*" * 300, "a") is False
+
+
+def test_glob_and_separator_lines_finish_quickly() -> None:
+    started = time.monotonic()
+    assert path_matches("*" * 200 + "x", "a" * 40) is False
+    assert path_matches("config/*.yml", "config/app.yml") is True
+    assert path_matches("config/*.yml", "config/sub/app.yml") is False
+    assert path_matches("config/?.yml", "config/a.yml") is True
+    assert scan_text("App.java", ("a." * 8000) + "\n") == []
+    assert time.monotonic() - started < 0.5
 
 
 def test_cli_git_clone_failure_exits_2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -88,7 +88,9 @@ maya.secrets.aws-access-key-id:src/Aws.java:4
 config/*.yml
 ```
 
-A path ending in `/**` covers that directory and everything under it. An unknown `maya.*` rule id is ignored and mentioned in the report notes.
+A path ending in `/**` covers that directory and everything under it. `*` and `?` stay inside one path segment. An unknown `maya.*` rule id is ignored and mentioned in the report notes.
+
+The allowlist is read only up to 64 KiB, and only that many bytes are loaded. A larger file is ignored, so the scan still reports the secrets. A path pattern longer than 256 characters is ignored. Each source line is scanned for its first 100,000 characters.
 
 ## Later slices
 

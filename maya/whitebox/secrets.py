@@ -15,6 +15,8 @@ from pathlib import Path
 MAX_FINDINGS = 500
 ALLOWLIST_NAME = ".maya-secrets-allow"
 MAX_ALLOWLIST_BYTES = 64 * 1024
+MAX_ALLOWLIST_PATTERN_CHARS = 256
+MAX_LINE_CHARS = 100_000
 
 IMPACT = "Anyone who can read this source can copy the credential and use it until it is rotated."
 _EDGE_L = r"(?<![A-Za-z0-9_-])"
@@ -32,7 +34,9 @@ _TEMPLATE = re.compile(r"^(?:\$\{.*\}|\{\{.*\}\}|<.*>|%[sd])$")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _INLINE = re.compile(r"maya-ignore-secrets(?!-file)(?:\s*:\s*([A-Za-z0-9._-]+))?", re.IGNORECASE)
 _FILE_IGNORE = re.compile(r"maya-ignore-secrets-file", re.IGNORECASE)
-_ASSIGN_PREFIX = r"(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]*[._-])*"
+# A single-character boundary. The keyword itself carries `.`, `_`, and `-`,
+# so this does not nest quantifiers on the text before the name.
+_ASSIGN_PREFIX = r"(?:^|[^A-Za-z0-9])"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +73,15 @@ class Allowlist:
                 continue
             return True
         return False
+
+    def for_file(self, relative: str) -> Allowlist:
+        """Entries that apply to ``relative``, with the path check already done."""
+        kept = [
+            AllowEntry(entry.rule_id, None, entry.line)
+            for entry in self.entries
+            if entry.path is None or path_matches(entry.path, relative)
+        ]
+        return Allowlist(tuple(kept))
 
 
 def _token(body: str) -> str:
@@ -277,7 +290,7 @@ def path_matches(pattern: str, relative: str) -> bool:
     """Match an allowlist path, a directory prefix, or a single-segment glob."""
     pattern = _norm_path(pattern)
     relative = _norm_path(relative)
-    if not pattern:
+    if not pattern or len(pattern) > MAX_ALLOWLIST_PATTERN_CHARS:
         return False
     if pattern.endswith("/**"):
         prefix = pattern[:-3].rstrip("/")
@@ -286,7 +299,7 @@ def path_matches(pattern: str, relative: str) -> bool:
         prefix = pattern.rstrip("/")
         return relative == prefix or relative.startswith(prefix + "/")
     if "*" in pattern or "?" in pattern:
-        return _glob(pattern).fullmatch(relative) is not None
+        return _glob_match(pattern, relative)
     return relative == pattern
 
 
@@ -307,11 +320,7 @@ def parse_allowlist(text: str) -> tuple[Allowlist, list[str]]:
             notes.append("stopped reading the allowlist after 1000 entries")
             break
         if line.startswith("path:"):
-            path = line[5:].strip()
-            if path:
-                entries.append(AllowEntry(None, path, None))
-            else:
-                notes.append("ignored an empty allowlist path")
+            _append_path(entries, notes, None, line[5:].strip(), None)
             continue
         rule_id, separator, rest = line.partition(":")
         if rule_id.startswith("maya.") and rule_id not in known:
@@ -320,16 +329,16 @@ def parse_allowlist(text: str) -> tuple[Allowlist, list[str]]:
         if separator and rule_id in known:
             path_part, line_sep, line_no = rest.rpartition(":")
             if line_sep and line_no.isdigit() and path_part and int(line_no) > 0:
-                entries.append(AllowEntry(rule_id, path_part, int(line_no)))
+                _append_path(entries, notes, rule_id, path_part, int(line_no))
             elif rest:
-                entries.append(AllowEntry(rule_id, rest, None))
+                _append_path(entries, notes, rule_id, rest, None)
             else:
                 notes.append(f"ignored an empty allowlist path for {rule_id}")
             continue
         if line in known:
             entries.append(AllowEntry(line, None, None))
             continue
-        entries.append(AllowEntry(None, line, None))
+        _append_path(entries, notes, None, line, None)
     return Allowlist(tuple(entries)), notes
 
 
@@ -340,10 +349,17 @@ def load_allowlist(root: Path) -> tuple[Allowlist, list[str]]:
         return Allowlist(), []
     if path.is_symlink():
         return Allowlist(), ["ignored allowlist symlink"]
+    if not path.is_file():
+        return Allowlist(), ["ignored allowlist that is not a file"]
     try:
-        data = path.read_bytes()[:MAX_ALLOWLIST_BYTES]
+        if path.stat().st_size > MAX_ALLOWLIST_BYTES:
+            return Allowlist(), [f"ignored allowlist larger than {MAX_ALLOWLIST_BYTES} bytes"]
+        with path.open("rb") as handle:
+            data = handle.read(MAX_ALLOWLIST_BYTES + 1)
     except OSError:
         return Allowlist(), ["could not read the allowlist"]
+    if len(data) > MAX_ALLOWLIST_BYTES:
+        return Allowlist(), [f"ignored allowlist larger than {MAX_ALLOWLIST_BYTES} bytes"]
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -355,8 +371,8 @@ def load_allowlist(root: Path) -> tuple[Allowlist, list[str]]:
 
 def scan_text(relative_path: str, text: str, allowlist: Allowlist | None = None) -> list[dict[str, object]]:
     """Scan one file. Findings contain the masked match, never the raw value."""
-    chosen = allowlist or Allowlist()
     relative = _norm_path(relative_path) or relative_path
+    chosen = (allowlist or Allowlist()).for_file(relative)
     lines = text.splitlines()
     if _file_ignored(lines):
         return []
@@ -369,11 +385,12 @@ def scan_text(relative_path: str, text: str, allowlist: Allowlist | None = None)
         skipped = _ignored_rules(lines, index)
         if "*" in skipped:
             continue
+        scanned = line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS]
         spans: list[tuple[int, int]] = []
         for rule in specific:
             if rule.rule_id in skipped or chosen.suppresses(rule.rule_id, relative, index):
                 continue
-            for match in rule.pattern.finditer(line):
+            for match in rule.pattern.finditer(scanned):
                 value = _matched_value(rule, match)
                 if not value or is_placeholder(value):
                     continue
@@ -389,7 +406,7 @@ def scan_text(relative_path: str, text: str, allowlist: Allowlist | None = None)
                 break
             if rule.rule_id in skipped or chosen.suppresses(rule.rule_id, relative, index):
                 continue
-            for match in rule.pattern.finditer(line):
+            for match in rule.pattern.finditer(scanned):
                 value = _matched_value(rule, match)
                 span = match.span(rule.group) if rule.group else match.span()
                 if not value or is_placeholder(value) or _overlaps(spans, span[0], span[1]):
@@ -480,17 +497,55 @@ def _overlaps(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return any(start < stop and end > begin for begin, stop in spans)
 
 
-def _glob(pattern: str) -> re.Pattern[str]:
-    """Single-segment glob: ``*`` and ``?`` do not cross ``/``."""
-    parts: list[str] = []
-    for char in pattern:
-        if char == "*":
-            parts.append(r"[^/]*")
-        elif char == "?":
-            parts.append(r"[^/]")
+def _append_path(
+    entries: list[AllowEntry],
+    notes: list[str],
+    rule_id: str | None,
+    path: str,
+    line: int | None,
+) -> None:
+    if not path:
+        notes.append("ignored an empty allowlist path")
+        return
+    if len(path) > MAX_ALLOWLIST_PATTERN_CHARS:
+        notes.append(f"ignored an allowlist path longer than {MAX_ALLOWLIST_PATTERN_CHARS} characters")
+        return
+    entries.append(AllowEntry(rule_id, path, line))
+
+
+def _glob_match(pattern: str, text: str) -> bool:
+    """Match ``*`` and ``?`` without crossing ``/`` and without a regex engine.
+
+    Each ``*`` or ``?`` applies inside one path segment. Matching is a
+    linear scan of that segment, so a long run of stars cannot backtrack.
+    """
+    pattern_parts = pattern.split("/")
+    text_parts = text.split("/")
+    if len(pattern_parts) != len(text_parts):
+        return False
+    return all(_segment_match(part, segment) for part, segment in zip(pattern_parts, text_parts, strict=True))
+
+
+def _segment_match(pattern: str, text: str) -> bool:
+    if len(pattern) > MAX_ALLOWLIST_PATTERN_CHARS or len(text) > 512:
+        return False
+    matched = [False] * (len(text) + 1)
+    matched[0] = True
+    for symbol in pattern:
+        nxt = [False] * (len(text) + 1)
+        if symbol == "*":
+            seen = False
+            for index, earlier in enumerate(matched):
+                seen = seen or earlier
+                nxt[index] = seen
+        elif symbol == "?":
+            for index in range(1, len(text) + 1):
+                nxt[index] = matched[index - 1]
         else:
-            parts.append(re.escape(char))
-    return re.compile("".join(parts))
+            for index in range(1, len(text) + 1):
+                nxt[index] = matched[index - 1] and text[index - 1] == symbol
+        matched = nxt
+    return matched[-1]
 
 
 def _norm_path(path: str) -> str:

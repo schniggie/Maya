@@ -152,6 +152,11 @@ def _ipa_report(path: Path, facts: IpaFacts, findings: list[dict[str, str]], tar
     }
 
 
+def write_scan_reports(output_dir: str | Path, report: dict) -> None:
+    """Write ``report.json``, ``report.md``, ``report.html``, and ``report.sarif``."""
+    _write_reports(Path(output_dir), report)
+
+
 def static_scan_exit_code(result: dict, fail_on: str = "none") -> int:
     """Return 2 when the scan failed, 1 when a finding meets ``fail_on``, else 0.
 
@@ -184,7 +189,25 @@ def _write_reports(output_dir: Path, report: dict) -> None:
 
 def _markdown(report: dict) -> str:
     stats = report["stats"]
-    if report.get("platform") == "ios":
+    if report.get("scanner") == "maya-whitebox":
+        lines = [
+            "# Mobile Security Assessment Report",
+            "",
+            "## Executive Summary",
+            "",
+            f"- Source: `{report.get('source') or 'unknown'}`",
+            f"- Scanner: `{report['scanner']}`",
+            (
+                f"- Findings: {stats['critical']} Critical, {stats['high']} High, "
+                f"{stats['medium']} Medium, {stats['low']} Low, {stats['info']} Info"
+            ),
+            f"- Files scanned: {report.get('files_scanned', 0)}",
+            f"- Files skipped: {report.get('files_skipped', 0)}",
+            "",
+            "## Findings",
+            "",
+        ]
+    elif report.get("platform") == "ios":
         lines = [
             "# Mobile Security Assessment Report",
             "",
@@ -237,6 +260,9 @@ def _markdown(report: dict) -> str:
                 "",
                 f"- Severity: {finding['severity']}",
                 f"- Category: {finding['category']}",
+                *([f"- Rule: `{finding['rule_id']}`"] if finding.get("rule_id") else []),
+                *([f"- Location: `{finding['file']}:{finding['line']}`"] if finding.get("file") else []),
+                *([f"- Match: `{finding['match']}`"] if finding.get("match") else []),
                 *([f"- Control: {finding['masvs']}"] if finding.get("masvs") else []),
                 f"- Description: {finding['description']}",
                 f"- Impact: {finding['impact']}",
@@ -275,6 +301,13 @@ def _html(report: dict) -> str:
         "<h1>Mobile Security Assessment Report</h1>",
         f"<p>Package: {package}</p>",
     ]
+    if report.get("scanner") == "maya-whitebox":
+        parts.append(f"<p>Source: {html.escape(str(report.get('source') or 'unknown'))}</p>")
+        parts.append(
+            "<p>Files scanned: "
+            f"{html.escape(str(report.get('files_scanned', 0)))}; "
+            f"skipped: {html.escape(str(report.get('files_skipped', 0)))}</p>"
+        )
     if report.get("platform") == "ios":
         parts.append("<p>Platform: ios</p>")
         parts.append(
@@ -297,7 +330,12 @@ def _html(report: dict) -> str:
         title = html.escape(finding["title"])
         severity = html.escape(finding["severity"])
         description = html.escape(finding["description"])
-        parts.append(f"<li><b>{title}</b> [{severity}]<br>{description}</li>")
+        location = ""
+        if finding.get("file"):
+            location = f" {html.escape(str(finding['file']))}:{html.escape(str(finding.get('line', '')))}"
+            if finding.get("match"):
+                location += f" <code>{html.escape(str(finding['match']))}</code>"
+        parts.append(f"<li><b>{title}</b> [{severity}]{location}<br>{description}</li>")
     parts.append("</ul><h2>API Endpoints</h2><ul>")
     for endpoint in report["api_endpoints"]:
         method = html.escape(str(endpoint.get("method", "UNKNOWN")))

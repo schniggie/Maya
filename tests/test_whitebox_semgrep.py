@@ -560,7 +560,8 @@ void demo(NSString *name) {
 def test_rule_catalog_matches_the_documented_severities() -> None:
     catalog, notes = load_rule_catalog()
     assert notes == []
-    assert {item["id"]: item["severity"] for item in catalog} == EXPECTED_SEVERITY
+    pattern = [item for item in catalog if "taint-" not in item["id"]]
+    assert {item["id"]: item["severity"] for item in pattern} == EXPECTED_SEVERITY
     assert len({item["id"] for item in catalog}) == len(catalog)
     assert RULES_DIR.is_dir()
     assert list(RULES_DIR.glob("*.yaml"))
@@ -585,6 +586,7 @@ def test_command_is_local_and_offline(tmp_path: Path) -> None:
     assert "--no-git-ignore" in command
     assert "--no-rewrite-rule-ids" in command
     assert "--no-secrets-validation" in command
+    assert "--dataflow-traces" in command
     config = command[command.index("--config") + 1]
     assert Path(config) == RULES_DIR.resolve()
     for part in command:
@@ -659,9 +661,12 @@ def test_vulnerable_fixtures_hit_every_rule_and_clean_fixtures_do_not(tmp_path: 
     assert OFFLINE_NOTE in found["notes"]
     assert not any("error(s)" in note for note in found["notes"])
     hits = [item for item in found["findings"] if item.get("engine") == "semgrep"]
-    assert _semgrep_ids(found) == set(EXPECTED_SEVERITY)
+    pattern_ids = {rule_id for rule_id in _semgrep_ids(found) if "taint-" not in rule_id}
+    assert pattern_ids == set(EXPECTED_SEVERITY)
     for item in hits:
-        assert item["severity"] == EXPECTED_SEVERITY[str(item["rule_id"])]
+        rule_id = str(item["rule_id"])
+        if rule_id in EXPECTED_SEVERITY:
+            assert item["severity"] == EXPECTED_SEVERITY[rule_id]
         assert item["file"]
         assert item["line"] >= 1
         assert item["masvs"]

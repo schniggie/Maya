@@ -1,0 +1,717 @@
+# Detection only. These rules track untrusted mobile inputs to dangerous sinks.
+# They do not generate payloads. Matching is intraprocedural.
+rules:
+  - id: maya.android.kotlin-taint-sql
+    message: Untrusted data is concatenated into a SQL statement.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in raw SQL in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: injection
+      masvs: MASVS-CODE-4
+      cwe: "CWE-89"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is concatenated into a SQL statement.
+      remediation: Keep the statement text constant and bind the value with a query argument.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sanitizers:
+      - pattern: DatabaseUtils.sqlEscapeString(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.rawQuery($Q, ...)
+              - pattern: $DB.execSQL($Q)
+              - pattern: $DB.execSQL($Q, ...)
+          - focus-metavariable: $Q
+  - id: maya.android.kotlin-taint-webview-url
+    message: Untrusted data is loaded as a WebView URL.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a WebView URL in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-939"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is loaded as a WebView URL.
+      remediation: Load only destinations the app chooses. Encode a value that must be a query parameter, and do not pass the raw value to loadUrl.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sanitizers:
+      - pattern: Uri.encode(...)
+      - pattern: URLEncoder.encode(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $W.loadUrl($U)
+              - pattern: $W.loadUrl($U, $H)
+              - pattern: $W.postUrl($U, ...)
+          - focus-metavariable: $U
+  - id: maya.android.kotlin-taint-webview-html
+    message: Untrusted data is loaded as HTML in a WebView.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in WebView HTML in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-79"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is loaded as HTML in a WebView.
+      remediation: Do not pass raw input to loadData. Encode markup before it is placed in HTML.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sanitizers:
+      - pattern: Html.escapeHtml(...)
+      - pattern: TextUtils.htmlEncode(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $W.loadData($D, ...)
+              - pattern: $W.loadDataWithBaseURL($B, $D, ...)
+          - focus-metavariable: $D
+  - id: maya.android.kotlin-taint-webview-js
+    message: Untrusted data is passed to evaluateJavascript.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in WebView script in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-79"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is passed to evaluateJavascript.
+      remediation: Do not evaluate script built from untrusted input.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sinks:
+      - patterns:
+          - pattern: $W.evaluateJavascript($JS, ...)
+          - focus-metavariable: $JS
+  - id: maya.android.kotlin-taint-command
+    message: Untrusted data is passed to a process command.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a process command in Kotlin
+      maya-severity: critical
+      maya-taint: true
+      category: injection
+      masvs: MASVS-CODE-4
+      cwe: "CWE-78"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is passed to a process command.
+      remediation: Do not start a process from untrusted input.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Runtime.getRuntime().exec($C)
+              - pattern: Runtime.getRuntime().exec($C, ...)
+              - pattern: ProcessBuilder($C)
+              - pattern: ProcessBuilder($C, ...)
+          - focus-metavariable: $C
+  - id: maya.android.kotlin-taint-path
+    message: Untrusted data is used as a file path.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a file path in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: path
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-22"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is used as a file path.
+      remediation: Use the last path segment, then resolve it under an app directory and reject a path that escapes that directory.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sanitizers:
+      - pattern: File($P).name
+      - pattern: File($P).getName()
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: File($P)
+              - pattern: File($DIR, $P)
+              - pattern: FileInputStream($P)
+              - pattern: FileOutputStream($P)
+              - pattern: $CTX.openFileInput($P)
+              - pattern: $CTX.openFileOutput($P, ...)
+          - focus-metavariable: $P
+  - id: maya.android.kotlin-taint-intent
+    message: An Intent built from untrusted data is started or broadcast.
+    severity: ERROR
+    metadata:
+      title: Untrusted Intent is started or broadcast in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: ipc
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-926"
+      confidence: MEDIUM
+      maya-impact: An Intent built from untrusted data is started or broadcast.
+      remediation: Do not start an Intent that came from outside the app. Clear its component and selector before any launch that must stay inside this app.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: startActivity($I)
+              - pattern: $CTX.startActivity($I)
+              - pattern: sendBroadcast($I)
+              - pattern: $CTX.sendBroadcast($I)
+              - pattern: startService($I)
+          - pattern-not-inside: |
+              $I.setComponent(null)
+              ...
+              $I.setSelector(null)
+              ...
+          - pattern-not-inside: |
+              $I.setSelector(null)
+              ...
+              $I.setComponent(null)
+              ...
+          - focus-metavariable: $I
+  - id: maya.android.kotlin-taint-log
+    message: Untrusted data whose name looks like a password, token, or secret is written to the log.
+    severity: WARNING
+    metadata:
+      title: Untrusted sensitive data written to logcat in Kotlin
+      maya-severity: medium
+      maya-taint: true
+      category: logging
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-532"
+      confidence: MEDIUM
+      maya-impact: Untrusted data whose name looks like a password, token, or secret is written to the log.
+      remediation: Remove credentials and tokens from log statements.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Log.$M($TAG, $MSG)
+              - pattern: Log.$M($TAG, $MSG, $EX)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(d|i|v|w|e|wtf)$
+          - metavariable-regex:
+              metavariable: $MSG
+              regex: (?i).*(password|passwd|secret|token|api[_-]?key|credential)
+          - focus-metavariable: $MSG
+  - id: maya.android.kotlin-taint-reflection
+    message: Untrusted data selects a class or a dex path that the app loads.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in class loading in Kotlin
+      maya-severity: high
+      maya-taint: true
+      category: code
+      masvs: MASVS-CODE-4
+      cwe: "CWE-470"
+      confidence: MEDIUM
+      maya-impact: Untrusted data selects a class or a dex path that the app loads.
+      remediation: Load only classes and files chosen by the app.
+    languages: [kotlin]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.text.toString()
+      - pattern: $C.primaryClip
+      - pattern: $C.text
+      - patterns:
+          - pattern-inside: |
+              fun onReceive($CTX: $T1, $INTENT: $T2) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              override fun query($URI: $T1, $PROJ: $T2, $SEL: $T3, $ARGS: $T4, $SORT: $T5): $RET {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              fun $METH($ARG: $T) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $C.primaryClip?.getItemAt($N)?.text
+        from: $C.primaryClip
+        to: $C.primaryClip?.getItemAt($N)?.text
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Class.forName($N)
+              - pattern: Class.forName($N, ...)
+              - pattern: $CL.loadClass($N)
+              - pattern: DexClassLoader($N, ...)
+              - pattern: PathClassLoader($N, ...)
+          - focus-metavariable: $N

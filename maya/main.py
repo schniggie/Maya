@@ -214,8 +214,8 @@ def _is_headless() -> bool:
     "--source",
     default=None,
     help=(
-        "With --static-only, scan a source directory or git URL for hardcoded secrets "
-        "and bundled Semgrep mobile rules. No LLM or device."
+        "With --static-only, scan a source directory or git URL for hardcoded secrets, "
+        "bundled Semgrep rules, and source-to-sink taint. No LLM or device."
     ),
 )
 @click.option(

@@ -6,7 +6,7 @@
 
 ## Current Status
 
-Maya has a functional multi-agent framework with a large tool surface, a skill system, Docker sandbox execution, and an Android companion app. `maya --static-only` is the device-free APK and IPA path covered by unit tests (the reusable CI workflow still scans the bundled APK). `maya --static-only --source` scans a directory or a shallow git clone for hardcoded secrets and bundled Semgrep mobile rules, and writes the same four reports, with no LLM and no device. `maya --emulator` boots a headless Android AVD. It does not boot an iOS Simulator. The Frida script catalog, the companion HTTP client, and the emulator helpers have device-free unit tests. iOS dynamic testing and the iOS companion remain manual. See [ios.md](ios.md) and [AGENT_RUNTIME_TECHNICAL_MODEL.md](AGENT_RUNTIME_TECHNICAL_MODEL.md).
+Maya has a functional multi-agent framework with a large tool surface, a skill system, Docker sandbox execution, and an Android companion app. `maya --static-only` is the device-free APK and IPA path covered by unit tests (the reusable CI workflow still scans the bundled APK). `maya --static-only --source` scans a directory or a shallow git clone for hardcoded secrets, bundled Semgrep mobile rules, and intraprocedural source-to-sink taint, and writes the same four reports, with no LLM and no device. `maya --emulator` boots a headless Android AVD. It does not boot an iOS Simulator. The Frida script catalog, the companion HTTP client, and the emulator helpers have device-free unit tests. iOS dynamic testing and the iOS companion remain manual. See [ios.md](ios.md) and [AGENT_RUNTIME_TECHNICAL_MODEL.md](AGENT_RUNTIME_TECHNICAL_MODEL.md).
 
 ---
 
@@ -45,12 +45,12 @@ Complete the iOS companion service from scaffold to fully functional jailbreak-s
 ### Whitebox Testing — Source Code Analysis
 **Priority**: High
 
-Add a source-code-aware mode where Maya can analyze application source code directly, not just compiled binaries. Source ingestion, the hardcoded-secrets scanner, and the bundled Semgrep pack are described in [whitebox.md](whitebox.md).
+Add a source-code-aware mode where Maya can analyze application source code directly, not just compiled binaries. Source ingestion, the hardcoded-secrets scanner, the bundled Semgrep pack, and taint tracking are described in [whitebox.md](whitebox.md).
 
 - [x] Source code ingestion tool (accept directory path or git repo)
 - [ ] Language-aware parsing (Java/Kotlin for Android, Swift/ObjC for iOS)
 - [x] Semgrep rule pack for mobile security (custom rules beyond defaults)
-- [ ] Taint analysis skills — trace data from user input to sensitive sinks
+- [x] Taint analysis — trace data from user input to sensitive sinks in the whitebox source scan
 - [ ] Correlate static source findings with dynamic runtime behavior
 - [ ] New agent role: `whitebox` with source-code-specific skills
 - [x] Hardcoded secrets scanner (API keys, credentials, tokens in source)

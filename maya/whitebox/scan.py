@@ -20,13 +20,14 @@ from maya.whitebox.semgrep_scan import merge_findings, run_semgrep
 
 
 def run_whitebox_scan(source: str, output_dir: str | None = None, target: str | None = None) -> dict:
-    """Scan a source directory or a git URL for secrets and mobile code patterns.
+    """Scan a source directory or a git URL for secrets, patterns, and taint.
 
     A git URL is shallow-cloned into a temporary directory that is removed
     before this function returns. Findings use paths relative to that tree.
     The raw secret is not stored on the report. Semgrep uses the bundled rule
-    pack and does not contact a registry. When ``output_dir`` is set and the
-    scan succeeds, the four static reports are written.
+    pack, including taint rules, and does not contact a registry. When
+    ``output_dir`` is set and the scan succeeds, the four static reports are
+    written.
     """
     try:
         kind = classify_source(source)

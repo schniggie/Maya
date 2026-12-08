@@ -1,0 +1,217 @@
+# Detection only. These rules track untrusted mobile inputs to dangerous sinks.
+# They do not generate payloads. Matching is intraprocedural.
+rules:
+  - id: maya.ios.objc-taint-webview
+    message: Untrusted data is loaded in a WKWebView.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a WKWebView load
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-939"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is loaded in a WKWebView.
+      remediation: Load only destinations and markup the app chooses.
+    languages: [objc]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $A.webpageURL
+      - pattern: $U.query
+      - pattern: $M.body
+      - pattern: "[UIPasteboard generalPasteboard].string"
+      - pattern: "$PB.string"
+    pattern-propagators:
+      - pattern: "[NSURLRequest requestWithURL:$U]"
+        from: $U
+        to: "[NSURLRequest requestWithURL:$U]"
+      - pattern: "[NSString stringWithFormat:$FMT, $ARG]"
+        from: $ARG
+        to: "[NSString stringWithFormat:$FMT, $ARG]"
+      - pattern: $S.UTF8String
+        from: $S
+        to: $S.UTF8String
+    pattern-sinks:
+      - patterns:
+          - pattern: "[$W loadRequest:[NSURLRequest requestWithURL:$U]]"
+          - focus-metavariable: $U
+      - patterns:
+          - pattern: "[$W loadHTMLString:$H baseURL:$B]"
+          - focus-metavariable: $H
+      - patterns:
+          - pattern: "[$W evaluateJavaScript:$JS completionHandler:$C]"
+          - focus-metavariable: $JS
+  - id: maya.ios.objc-taint-sql
+    message: Untrusted data is concatenated into a SQLite statement.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a SQLite statement
+      maya-severity: high
+      maya-taint: true
+      category: injection
+      masvs: MASVS-CODE-4
+      cwe: "CWE-89"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is concatenated into a SQLite statement.
+      remediation: Keep the statement text constant and bind the value with sqlite3_bind_text.
+    languages: [objc]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $A.webpageURL
+      - pattern: $U.query
+      - pattern: $M.body
+      - pattern: "[UIPasteboard generalPasteboard].string"
+      - pattern: "$PB.string"
+    pattern-propagators:
+      - pattern: "[NSURLRequest requestWithURL:$U]"
+        from: $U
+        to: "[NSURLRequest requestWithURL:$U]"
+      - pattern: "[NSString stringWithFormat:$FMT, $ARG]"
+        from: $ARG
+        to: "[NSString stringWithFormat:$FMT, $ARG]"
+      - pattern: $S.UTF8String
+        from: $S
+        to: $S.UTF8String
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: sqlite3_exec($DB, $SQL, ...)
+              - pattern: sqlite3_prepare_v2($DB, $SQL, ...)
+              - pattern: sqlite3_prepare($DB, $SQL, ...)
+          - focus-metavariable: $SQL
+  - id: maya.ios.objc-taint-path
+    message: Untrusted data is used as a file path.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a file path
+      maya-severity: high
+      maya-taint: true
+      category: path
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-22"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is used as a file path.
+      remediation: Use the last path component and resolve it under a directory the app controls.
+    languages: [objc]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $A.webpageURL
+      - pattern: $U.query
+      - pattern: $M.body
+      - pattern: "[UIPasteboard generalPasteboard].string"
+      - pattern: "$PB.string"
+    pattern-propagators:
+      - pattern: "[NSURLRequest requestWithURL:$U]"
+        from: $U
+        to: "[NSURLRequest requestWithURL:$U]"
+      - pattern: "[NSString stringWithFormat:$FMT, $ARG]"
+        from: $ARG
+        to: "[NSString stringWithFormat:$FMT, $ARG]"
+      - pattern: $S.UTF8String
+        from: $S
+        to: $S.UTF8String
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: "[$FM contentsAtPath:$P]"
+              - pattern: "[NSString stringWithContentsOfFile:$P encoding:$E error:$ERR]"
+              - pattern: "[NSData dataWithContentsOfFile:$P]"
+          - focus-metavariable: $P
+  - id: maya.ios.objc-taint-log
+    message: Untrusted data whose name looks like a password, token, or secret is written to the log.
+    severity: WARNING
+    metadata:
+      title: Untrusted sensitive data written to the log
+      maya-severity: medium
+      maya-taint: true
+      category: logging
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-532"
+      confidence: MEDIUM
+      maya-impact: Untrusted data whose name looks like a password, token, or secret is written to the log.
+      remediation: Remove credentials and tokens from NSLog statements.
+    languages: [objc]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $A.webpageURL
+      - pattern: $U.query
+      - pattern: $M.body
+      - pattern: "[UIPasteboard generalPasteboard].string"
+      - pattern: "$PB.string"
+    pattern-propagators:
+      - pattern: "[NSURLRequest requestWithURL:$U]"
+        from: $U
+        to: "[NSURLRequest requestWithURL:$U]"
+      - pattern: "[NSString stringWithFormat:$FMT, $ARG]"
+        from: $ARG
+        to: "[NSString stringWithFormat:$FMT, $ARG]"
+      - pattern: $S.UTF8String
+        from: $S
+        to: $S.UTF8String
+    pattern-sinks:
+      - patterns:
+          - pattern: NSLog($MSG)
+          - metavariable-regex:
+              metavariable: $MSG
+              regex: (?i).*(password|passwd|secret|token|api[_-]?key|credential)
+          - focus-metavariable: $MSG
+      - patterns:
+          - pattern: NSLog($FMT, $ARG)
+          - metavariable-regex:
+              metavariable: $FMT
+              regex: (?i).*(password|passwd|secret|token|api[_-]?key|credential)
+          - focus-metavariable: $ARG
+  - id: maya.ios.objc-taint-predicate
+    message: Untrusted data is placed in an NSPredicate format string.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in an NSPredicate format
+      maya-severity: high
+      maya-taint: true
+      category: injection
+      masvs: MASVS-CODE-4
+      cwe: "CWE-943"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is placed in an NSPredicate format string.
+      remediation: Use a constant format and pass the value as a predicate argument.
+    languages: [objc]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $A.webpageURL
+      - pattern: $U.query
+      - pattern: $M.body
+      - pattern: "[UIPasteboard generalPasteboard].string"
+      - pattern: "$PB.string"
+    pattern-propagators:
+      - pattern: "[NSURLRequest requestWithURL:$U]"
+        from: $U
+        to: "[NSURLRequest requestWithURL:$U]"
+      - pattern: "[NSString stringWithFormat:$FMT, $ARG]"
+        from: $ARG
+        to: "[NSString stringWithFormat:$FMT, $ARG]"
+      - pattern: $S.UTF8String
+        from: $S
+        to: $S.UTF8String
+    pattern-sinks:
+      - patterns:
+          - pattern: "[NSPredicate predicateWithFormat:$FMT]"
+          - focus-metavariable: $FMT
+      - patterns:
+          - pattern: "[NSPredicate predicateWithFormat:$FMT, ...]"
+          - focus-metavariable: $FMT

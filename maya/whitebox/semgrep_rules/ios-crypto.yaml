@@ -1,0 +1,56 @@
+rules:
+  - id: maya.ios.weak-cipher
+    message: CommonCrypto is asked for DES, 3DES, or ECB.
+    severity: ERROR
+    languages: [swift, objc]
+    metadata:
+      title: Weak CommonCrypto cipher
+      maya-severity: high
+      category: crypto
+      masvs: MASVS-CRYPTO-1
+      cwe: "CWE-327"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: DES and ECB do not provide a current confidentiality guarantee for app data.
+      remediation: Use AES-GCM through CryptoKit or CommonCrypto, with a random IV.
+    pattern-either:
+      - pattern: kCCAlgorithmDES
+      - pattern: kCCAlgorithm3DES
+      - pattern: kCCOptionECBMode
+
+  - id: maya.ios.weak-hash
+    message: CC_MD5 computes an MD5 digest.
+    severity: WARNING
+    languages: [swift, objc]
+    metadata:
+      title: MD5 digest
+      maya-severity: medium
+      category: crypto
+      masvs: MASVS-CRYPTO-1
+      cwe: "CWE-328"
+      confidence: HIGH
+      likelihood: LOW
+      impact: MEDIUM
+      maya-impact: MD5 is not suitable for passwords, signatures, or integrity of security data.
+      remediation: Use SHA-256 or a password hash. Keep MD5 only for a non-security checksum that is already specified by a protocol.
+    pattern: CC_MD5(...)
+
+  - id: maya.ios.insecure-random
+    message: rand or srand is used. Those C generators are not a cryptographic RNG.
+    severity: WARNING
+    languages: [swift, objc]
+    metadata:
+      title: C random generator
+      maya-severity: medium
+      category: crypto
+      masvs: MASVS-CRYPTO-1
+      cwe: "CWE-330"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: rand and srand are predictable and are not a source of key material.
+      remediation: Use SecRandomCopyBytes or a CryptoKit random API for keys and tokens.
+    pattern-either:
+      - pattern: rand()
+      - pattern: srand(...)

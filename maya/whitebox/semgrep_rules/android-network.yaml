@@ -1,0 +1,168 @@
+rules:
+  - id: maya.android.trust-all-hostname
+    message: A HostnameVerifier accepts every host. TLS then does not check that the certificate matches the server name.
+    severity: ERROR
+    languages: [java]
+    metadata:
+      title: Hostname verification disabled
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-297"
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: A connection that skips hostname checks can be served a certificate for a different name.
+      remediation: Delete the verifier that returns true. Use the platform hostname check.
+    pattern-either:
+      - pattern: |
+          new HostnameVerifier() {
+            ...
+            public boolean verify(...) {
+              return true;
+            }
+          }
+      - pattern: |
+          class $CLASS implements HostnameVerifier {
+            ...
+            public boolean verify(...) {
+              return true;
+            }
+          }
+      - pattern: $CONN.setHostnameVerifier((...) -> true)
+      - pattern: $CONN.setDefaultHostnameVerifier((...) -> true)
+
+  - id: maya.android.allow-all-hostname-verifier
+    message: ALLOW_ALL_HOSTNAME_VERIFIER turns off hostname checks for HTTPS.
+    severity: ERROR
+    languages: [java, kotlin]
+    metadata:
+      title: Allow-all hostname verifier
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-297"
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: The client will accept a certificate that was not issued for the host it contacted.
+      remediation: Remove ALLOW_ALL_HOSTNAME_VERIFIER and use the platform verifier.
+    pattern-either:
+      - pattern: ALLOW_ALL_HOSTNAME_VERIFIER
+      - pattern: $TYPE.ALLOW_ALL_HOSTNAME_VERIFIER
+
+  - id: maya.android.empty-trust-manager
+    message: checkServerTrusted is empty, so the app accepts any server certificate.
+    severity: ERROR
+    languages: [java]
+    metadata:
+      title: Trust manager accepts every certificate
+      maya-severity: critical
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-295"
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: TLS no longer authenticates the server. Any certificate is treated as trusted.
+      remediation: Delete the empty checkServerTrusted method and use the platform trust store.
+    pattern-either:
+      - pattern: |
+          new X509TrustManager() {
+            ...
+            public void checkServerTrusted(...) { }
+            ...
+          }
+      - pattern: |
+          class $CLASS implements X509TrustManager {
+            ...
+            public void checkServerTrusted(...) { }
+            ...
+          }
+
+  - id: maya.android.kotlin-trust-all-hostname
+    message: A Kotlin HostnameVerifier lambda returns true for every host.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.kt"
+        - "**/*.kts"
+    metadata:
+      title: Kotlin hostname verification disabled
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-297"
+      confidence: MEDIUM
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: A connection that skips hostname checks can be served a certificate for a different name.
+      remediation: Return the result of the platform hostname check instead of true.
+    pattern-regex: 'HostnameVerifier\s*\{[^{}]*->\s*true'
+
+  - id: maya.android.kotlin-empty-trust-manager
+    message: A Kotlin checkServerTrusted method has an empty body, so it does not reject untrusted certificates.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/*.kt"
+        - "**/*.kts"
+    metadata:
+      title: Kotlin trust manager accepts every certificate
+      maya-severity: critical
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-295"
+      confidence: MEDIUM
+      likelihood: HIGH
+      impact: HIGH
+      maya-impact: TLS no longer authenticates the server when checkServerTrusted does nothing.
+      remediation: Throw CertificateException for certificates the platform trust store rejects.
+    pattern-regex: 'fun\s+checkServerTrusted\s*\([^)]*\)\s*\{\s*\}'
+
+  - id: maya.android.cleartext-url
+    message: A java.net.URL is built with an http:// address, so that request is not protected by TLS.
+    severity: WARNING
+    languages: [java, kotlin]
+    metadata:
+      title: Cleartext HTTP URL
+      maya-severity: medium
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-319"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Request and response bytes for this URL travel without TLS.
+      remediation: Use https:// for endpoints that are not the local emulator or a loopback address.
+    patterns:
+      - pattern-either:
+          - pattern: new URL($URL)
+          - pattern: new java.net.URL($URL)
+          - pattern: URL($URL)
+          - pattern: java.net.URL($URL)
+      - metavariable-regex:
+          metavariable: $URL
+          regex: '^"http://(?!(?:localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\.android\.com|www\.w3\.org|xml\.org|xmlpull\.org)(?::\d+)?(?:/|")).*'
+
+  - id: maya.android.trust-user-cas
+    message: A network security config trusts user-installed certificates.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/network_security_config.xml"
+    metadata:
+      title: User-installed CAs are trusted
+      maya-severity: high
+      category: network
+      masvs: MASVS-NETWORK-1
+      cwe: "CWE-295"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: A user or lab CA installed on the device can decrypt TLS for domains covered by this config.
+      remediation: Trust system CAs in release builds. Limit any user-CA anchor to a debug source set.
+    pattern-regex: '<certificates\b[^>]*\bsrc\s*=\s*["'']user["'']'

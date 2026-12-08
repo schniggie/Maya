@@ -1,0 +1,82 @@
+rules:
+  - id: maya.ios.userdefaults-sensitive
+    message: A password, token, or similar value is stored in UserDefaults, which is a plist in the app sandbox.
+    severity: ERROR
+    languages: [swift]
+    metadata:
+      title: Sensitive value in UserDefaults
+      maya-severity: high
+      category: storage
+      masvs: MASVS-STORAGE-1
+      cwe: "CWE-312"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: UserDefaults is not an encrypted secret store. The value is written to a plist in the app container.
+      remediation: Store credentials in the Keychain with an accessibility class that requires the device to be unlocked.
+    patterns:
+      - pattern-either:
+          - pattern: "UserDefaults.standard.set($VALUE, forKey: $KEY)"
+          - pattern: "$DEFAULTS.set($VALUE, forKey: $KEY)"
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '(?i)^["''][^"'']*(password|passwd|secret|token|api[_-]?key|credential|session)[^"'']*["'']$'
+
+  - id: maya.ios.objc-userdefaults-sensitive
+    message: A password, token, or similar value is stored with NSUserDefaults.
+    severity: ERROR
+    languages: [objc]
+    metadata:
+      title: Sensitive value in NSUserDefaults
+      maya-severity: high
+      category: storage
+      masvs: MASVS-STORAGE-1
+      cwe: "CWE-312"
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: NSUserDefaults writes this value into a plist in the app container.
+      remediation: Store credentials in the Keychain with kSecAttrAccessibleWhenUnlockedThisDeviceOnly.
+    patterns:
+      - pattern: "[$DEFAULTS setObject:$VALUE forKey:$KEY]"
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '(?i)@?["''][^"'']*(password|passwd|secret|token|credential|session)'
+
+  - id: maya.ios.keychain-accessible-always
+    message: A Keychain item is readable whenever the device is on, including while it is locked.
+    severity: ERROR
+    languages: [swift, objc]
+    metadata:
+      title: Keychain item is always accessible
+      maya-severity: high
+      category: storage
+      masvs: MASVS-STORAGE-1
+      cwe: "CWE-312"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: kSecAttrAccessibleAlways exposes the item without requiring the device unlock state.
+      remediation: Use kSecAttrAccessibleWhenUnlockedThisDeviceOnly for credentials.
+    pattern-either:
+      - pattern: kSecAttrAccessibleAlways
+      - pattern: kSecAttrAccessibleAlwaysThisDeviceOnly
+
+  - id: maya.ios.keychain-after-first-unlock
+    message: A Keychain item stays readable after the first unlock until the next reboot.
+    severity: WARNING
+    languages: [swift, objc]
+    metadata:
+      title: Keychain item survives lock
+      maya-severity: medium
+      category: storage
+      masvs: MASVS-STORAGE-1
+      cwe: "CWE-312"
+      confidence: HIGH
+      likelihood: LOW
+      impact: MEDIUM
+      maya-impact: After the first unlock, this item can be read while the device is locked.
+      remediation: Prefer kSecAttrAccessibleWhenUnlockedThisDeviceOnly unless a locked-device background task must read the item.
+    pattern-either:
+      - pattern: kSecAttrAccessibleAfterFirstUnlock
+      - pattern: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

@@ -26,10 +26,14 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest>=8.0.0",
+  "semgrep==1.188.0",
 ]
 dynamic = [
   "frida==16.7.19",
   "frida-tools==13.6.1",
+]
+whitebox = [
+  "semgrep==1.188.0",
 ]
 
 [tool.setuptools.packages.find]

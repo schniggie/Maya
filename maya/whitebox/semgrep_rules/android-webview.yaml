@@ -1,0 +1,57 @@
+rules:
+  - id: maya.android.webview-addjavascriptinterface
+    message: addJavascriptInterface exposes a Java object to script running in the WebView. Combined with JavaScript, those methods are reachable from the page.
+    severity: ERROR
+    languages: [java, kotlin]
+    metadata:
+      title: WebView JavaScript interface
+      maya-severity: high
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-749"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: Script in the WebView can call the annotated methods on the injected object.
+      remediation: Remove addJavascriptInterface. If a bridge is required, load only pages you control and do not expose methods that read credentials or files.
+    pattern: $WEB.addJavascriptInterface($OBJ, $NAME)
+
+  - id: maya.android.webview-file-access
+    message: The WebView allows file URLs to read other file URLs, which exposes local files to content loaded in the view.
+    severity: ERROR
+    languages: [java, kotlin]
+    metadata:
+      title: WebView file URL access
+      maya-severity: high
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-200"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      maya-impact: A file URL loaded in this WebView can read other files the app can read.
+      remediation: Leave setAllowFileAccessFromFileURLs and setAllowUniversalAccessFromFileURLs false.
+    pattern-either:
+      - pattern: $SETTINGS.setAllowUniversalAccessFromFileURLs(true)
+      - pattern: $SETTINGS.setAllowFileAccessFromFileURLs(true)
+
+  - id: maya.android.webview-mixed-content
+    message: The WebView allows mixed content, so an HTTPS page can load active HTTP resources.
+    severity: WARNING
+    languages: [java, kotlin]
+    metadata:
+      title: WebView mixed content allowed
+      maya-severity: medium
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-319"
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      maya-impact: Active content loaded over cleartext can run inside a page that was fetched with TLS.
+      remediation: Use MIXED_CONTENT_NEVER_ALLOW, or the platform default that blocks mixed content.
+    patterns:
+      - pattern: $SETTINGS.setMixedContentMode($MODE)
+      - metavariable-regex:
+          metavariable: $MODE
+          regex: .*MIXED_CONTENT_ALWAYS_ALLOW.*

@@ -526,8 +526,25 @@ def test_cli_crash_exits_2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
 
 def test_local_source_scan_does_not_spawn_or_use_an_llm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    def boom(*args: object, **kwargs: object) -> None:
-        raise AssertionError(f"spawned a process: {args!r}")
+    def boom(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        argv = [str(part) for part in args[0]] if args and isinstance(args[0], list) else []
+        if not argv or Path(argv[0]).name != "semgrep":
+            raise AssertionError(f"spawned a process: {args!r}")
+        assert "--metrics=off" in argv
+        assert "--disable-version-check" in argv
+        assert "--oss-only" in argv
+        assert "--no-git-ignore" in argv
+        assert "--no-rewrite-rule-ids" in argv
+        assert "--no-secrets-validation" in argv
+        config = argv[argv.index("--config") + 1]
+        assert Path(config).is_dir()
+        assert not config.startswith(("http://", "https://", "p/", "r/"))
+        env = kwargs.get("env")
+        assert isinstance(env, dict)
+        assert env.get("SEMGREP_SEND_METRICS") == "off"
+        assert "SEMGREP_APP_TOKEN" not in env
+        assert "SEMGREP_RULES" not in env
+        return subprocess.CompletedProcess(argv, 0, '{"results":[],"errors":[]}', "")
 
     class Boom:
         def __init__(self, *args: object, **kwargs: object) -> None:

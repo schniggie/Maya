@@ -277,6 +277,17 @@ def _markdown(report: dict) -> str:
                 "",
             ]
         )
+        trace = finding.get("trace")
+        if isinstance(trace, list) and trace:
+            lines.append("Trace:")
+            lines.append("")
+            for step in trace:
+                if not isinstance(step, dict):
+                    continue
+                lines.append(
+                    f"- {step.get('kind', 'step')} `{step.get('file')}:{step.get('line')}`: `{step.get('snippet', '')}`"
+                )
+            lines.append("")
     if report.get("notes"):
         lines.append("## Capability notes")
         lines.append("")
@@ -291,6 +302,29 @@ def _markdown(report: dict) -> str:
         lines.append(f"- {endpoint.get('method', 'UNKNOWN')} {endpoint.get('url', '')}")
     lines.append("")
     return "\n".join(lines)
+
+
+def _trace_html(trace: object) -> str:
+    if not isinstance(trace, list) or not trace:
+        return ""
+    items: list[str] = []
+    for step in trace:
+        if not isinstance(step, dict):
+            continue
+        items.append(
+            "<li>"
+            + html.escape(str(step.get("kind", "")))
+            + " "
+            + html.escape(str(step.get("file", "")))
+            + ":"
+            + html.escape(str(step.get("line", "")))
+            + " <code>"
+            + html.escape(str(step.get("snippet", "")))
+            + "</code></li>"
+        )
+    if not items:
+        return ""
+    return "<div>Trace:<ol>" + "".join(items) + "</ol></div>"
 
 
 def _html(report: dict) -> str:
@@ -335,7 +369,8 @@ def _html(report: dict) -> str:
             location = f" {html.escape(str(finding['file']))}:{html.escape(str(finding.get('line', '')))}"
             if finding.get("match"):
                 location += f" <code>{html.escape(str(finding['match']))}</code>"
-        parts.append(f"<li><b>{title}</b> [{severity}]{location}<br>{description}</li>")
+        trace_html = _trace_html(finding.get("trace"))
+        parts.append(f"<li><b>{title}</b> [{severity}]{location}<br>{description}{trace_html}</li>")
     parts.append("</ul><h2>API Endpoints</h2><ul>")
     for endpoint in report["api_endpoints"]:
         method = html.escape(str(endpoint.get("method", "UNKNOWN")))

@@ -10,7 +10,7 @@
 | [Releasing](release.md) | Push a `vX.Y.Z` tag to publish `ghcr.io/schniggie/maya` and open a GitHub Release |
 | [Headless emulator](emulator.md) | Boot an AVD, start frida-server, and smoke one enumerate script without a phone |
 | [iOS support](ios.md) | Device-free IPA scan, observation scripts, and what still needs a device |
-| [Whitebox source scan](whitebox.md) | Device-free source ingestion, hardcoded secrets, and an offline Semgrep pack |
+| [Whitebox source scan](whitebox.md) | Device-free source ingestion, hardcoded secrets, an offline Semgrep pack, and taint tracking |
 | [Frida hook generation](frida-hook-generation.md) | Structured intents, the message convention, and the allow/deny policy for generated scripts |
 | [Contributing](contributing.md) | How to add tools, skills, Frida scripts — code conventions, PR process, skill authoring |
 | [Roadmap](ROADMAP.md) | Planned features — iOS companion, whitebox testing, CI/CD integration, emulator support, dynamic Frida scripts |

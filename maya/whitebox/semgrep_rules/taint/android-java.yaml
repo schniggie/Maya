@@ -1,0 +1,801 @@
+# Detection only. These rules track untrusted mobile inputs to dangerous sinks.
+# They do not generate payloads. Matching is intraprocedural.
+rules:
+  - id: maya.android.taint-sql
+    message: Untrusted data is concatenated into a SQL statement.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in raw SQL
+      maya-severity: high
+      maya-taint: true
+      category: injection
+      masvs: MASVS-CODE-4
+      cwe: "CWE-89"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is concatenated into a SQL statement.
+      remediation: Keep the statement text constant and bind the value with a query argument.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sanitizers:
+      - pattern: DatabaseUtils.sqlEscapeString(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.rawQuery($Q, ...)
+              - pattern: $DB.execSQL($Q)
+              - pattern: $DB.execSQL($Q, ...)
+          - focus-metavariable: $Q
+  - id: maya.android.taint-webview-url
+    message: Untrusted data is loaded as a WebView URL.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a WebView URL
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-939"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is loaded as a WebView URL.
+      remediation: Load only destinations the app chooses. Encode a value that must be a query parameter, and do not pass the raw value to loadUrl.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sanitizers:
+      - pattern: Uri.encode(...)
+      - pattern: URLEncoder.encode(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $W.loadUrl($U)
+              - pattern: $W.loadUrl($U, $H)
+              - pattern: $W.postUrl($U, ...)
+          - focus-metavariable: $U
+  - id: maya.android.taint-webview-html
+    message: Untrusted data is loaded as HTML in a WebView.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in WebView HTML
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-79"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is loaded as HTML in a WebView.
+      remediation: Do not pass raw input to loadData. Encode markup before it is placed in HTML.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sanitizers:
+      - pattern: Html.escapeHtml(...)
+      - pattern: TextUtils.htmlEncode(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $W.loadData($D, ...)
+              - pattern: $W.loadDataWithBaseURL($B, $D, ...)
+          - focus-metavariable: $D
+  - id: maya.android.taint-webview-js
+    message: Untrusted data is passed to evaluateJavascript.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in WebView script
+      maya-severity: high
+      maya-taint: true
+      category: webview
+      masvs: MASVS-PLATFORM-2
+      cwe: "CWE-79"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is passed to evaluateJavascript.
+      remediation: Do not evaluate script built from untrusted input. Load a fixed script and pass data through a constrained channel.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sinks:
+      - patterns:
+          - pattern: $W.evaluateJavascript($JS, ...)
+          - focus-metavariable: $JS
+  - id: maya.android.taint-command
+    message: Untrusted data is passed to a process command.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a process command
+      maya-severity: critical
+      maya-taint: true
+      category: injection
+      masvs: MASVS-CODE-4
+      cwe: "CWE-78"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is passed to a process command.
+      remediation: Do not start a process from untrusted input. Call a fixed program and pass data as structured arguments only when that program treats them as data.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Runtime.getRuntime().exec($C)
+              - pattern: Runtime.getRuntime().exec($C, ...)
+              - pattern: new ProcessBuilder($C)
+              - pattern: new ProcessBuilder($C, ...)
+          - focus-metavariable: $C
+  - id: maya.android.taint-path
+    message: Untrusted data is used as a file path.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in a file path
+      maya-severity: high
+      maya-taint: true
+      category: path
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-22"
+      confidence: MEDIUM
+      maya-impact: Untrusted data is used as a file path.
+      remediation: Use the last path segment, then resolve it under an app directory and reject a path that escapes that directory.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sanitizers:
+      - pattern: new File($P).getName()
+      - pattern: Paths.get($P).getFileName()
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new File($P)
+              - pattern: new File($DIR, $P)
+              - pattern: new FileInputStream($P)
+              - pattern: new FileOutputStream($P)
+              - pattern: new FileReader($P)
+              - pattern: new FileWriter($P)
+              - pattern: $CTX.openFileInput($P)
+              - pattern: $CTX.openFileOutput($P, ...)
+          - focus-metavariable: $P
+  - id: maya.android.taint-intent
+    message: An Intent built from untrusted data is started or broadcast.
+    severity: ERROR
+    metadata:
+      title: Untrusted Intent is started or broadcast
+      maya-severity: high
+      maya-taint: true
+      category: ipc
+      masvs: MASVS-PLATFORM-1
+      cwe: "CWE-926"
+      confidence: MEDIUM
+      maya-impact: An Intent built from untrusted data is started or broadcast.
+      remediation: Do not start an Intent that came from outside the app. Clear its component and selector before any launch that must stay inside this app.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: startActivity($I)
+              - pattern: $CTX.startActivity($I)
+              - pattern: startActivityForResult($I, ...)
+              - pattern: sendBroadcast($I)
+              - pattern: $CTX.sendBroadcast($I)
+              - pattern: startService($I)
+          - pattern-not-inside: |
+              $I.setComponent(null);
+              ...
+              $I.setSelector(null);
+              ...
+          - pattern-not-inside: |
+              $I.setSelector(null);
+              ...
+              $I.setComponent(null);
+              ...
+          - focus-metavariable: $I
+  - id: maya.android.taint-log
+    message: Untrusted data whose name looks like a password, token, or secret is written to the log.
+    severity: WARNING
+    metadata:
+      title: Untrusted sensitive data written to logcat
+      maya-severity: medium
+      maya-taint: true
+      category: logging
+      masvs: MASVS-STORAGE-2
+      cwe: "CWE-532"
+      confidence: MEDIUM
+      maya-impact: Untrusted data whose name looks like a password, token, or secret is written to the log.
+      remediation: Remove credentials and tokens from log statements. Log a stable event name instead of the value.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Log.$M($TAG, $MSG)
+              - pattern: Log.$M($TAG, $MSG, $EX)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(d|i|v|w|e|wtf)$
+          - metavariable-regex:
+              metavariable: $MSG
+              regex: (?i).*(password|passwd|secret|token|api[_-]?key|credential)
+          - focus-metavariable: $MSG
+  - id: maya.android.taint-reflection
+    message: Untrusted data selects a class or a dex path that the app loads.
+    severity: ERROR
+    metadata:
+      title: Untrusted data in class loading
+      maya-severity: high
+      maya-taint: true
+      category: code
+      masvs: MASVS-CODE-4
+      cwe: "CWE-470"
+      confidence: MEDIUM
+      maya-impact: Untrusted data selects a class or a dex path that the app loads.
+      remediation: Load only classes and files chosen by the app. Do not pass an external name to Class.forName or a class loader.
+    languages: [java]
+    mode: taint
+    options:
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getCharSequenceExtra(...)
+      - pattern: $I.getSerializableExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: $I.getDataString()
+      - pattern: $I.getData()
+      - pattern: $E.getText()
+      - pattern: $C.getPrimaryClip()
+      - pattern: $C.getText()
+      - patterns:
+          - pattern-inside: |
+              void onReceive($T1 $CTX, $T2 $INTENT) {
+                ...
+              }
+          - focus-metavariable: $INTENT
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $SEL
+      - patterns:
+          - pattern-inside: |
+              $RET query($T1 $URI, $T2 $PROJ, $T3 $SEL, $T4 $ARGS, $T5 $SORT) {
+                ...
+              }
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern-inside: |
+              @JavascriptInterface
+              $RET $METH($T $ARG) {
+                ...
+              }
+          - focus-metavariable: $ARG
+    pattern-propagators:
+      - pattern: $U.getQueryParameter($K)
+        from: $U
+        to: $U.getQueryParameter($K)
+      - pattern: $U.getLastPathSegment()
+        from: $U
+        to: $U.getLastPathSegment()
+      - pattern: $U.getPath()
+        from: $U
+        to: $U.getPath()
+      - pattern: $U.getQuery()
+        from: $U
+        to: $U.getQuery()
+      - pattern: $E.getText().toString()
+        from: $E.getText()
+        to: $E.getText().toString()
+      - pattern: $C.getPrimaryClip().getItemAt($N).getText()
+        from: $C.getPrimaryClip()
+        to: $C.getPrimaryClip().getItemAt($N).getText()
+      - pattern: Intent.parseUri($URI, $FLAGS)
+        from: $URI
+        to: Intent.parseUri($URI, $FLAGS)
+      - pattern: (Intent) $X
+        from: $X
+        to: (Intent) $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Class.forName($N)
+              - pattern: Class.forName($N, ...)
+              - pattern: $CL.loadClass($N)
+              - pattern: new dalvik.system.DexClassLoader($N, ...)
+              - pattern: new dalvik.system.PathClassLoader($N, ...)
+          - focus-metavariable: $N

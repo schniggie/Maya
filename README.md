@@ -101,7 +101,7 @@ maya --static-only --package app.ipa --output-dir maya_runs/app
 
 `--fail-on` defaults to `none`. Exit `1` when a finding is at or above the threshold, and exit `2` when the package cannot be scanned.
 
-The same command scans source instead of a built artifact. `--source` is a directory or a git URL (shallow-cloned, then removed). It looks for hardcoded secrets and runs the bundled Semgrep mobile pack offline, masks every match, and writes the same four reports. No LLM key and no device. `pip install -e ".[dev]"` pins `semgrep==1.188.0` for that pass. See [docs/whitebox.md](docs/whitebox.md).
+The same command scans source instead of a built artifact. `--source` is a directory or a git URL (shallow-cloned, then removed). It looks for hardcoded secrets, runs the bundled Semgrep mobile pack offline, tracks untrusted data to dangerous sinks, masks every match, and writes the same four reports. No LLM key and no device. `pip install -e ".[dev]"` pins `semgrep==1.188.0` for that pass. See [docs/whitebox.md](docs/whitebox.md).
 
 ```bash
 maya --static-only --source ./app --output-dir maya_runs/app
@@ -267,7 +267,7 @@ ruff check . && ruff format .                  # Lint & format
 - [LLM Configuration](docs/llm-configuration.md) — All provider options
 - [Building & Infrastructure](docs/building-and-infrastructure.md) — Docker & host setup
 - [Roadmap](docs/ROADMAP.md) — Planned features
-- [Whitebox source scan](docs/whitebox.md) — Directory or git URL, secrets scanner, offline Semgrep pack, no device
+- [Whitebox source scan](docs/whitebox.md) — Directory or git URL, secrets scanner, offline Semgrep pack, taint tracking, no device
 - [Contributing](CONTRIBUTING.md) — How to contribute
 
 ## License
